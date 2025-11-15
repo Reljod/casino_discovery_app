@@ -14,6 +14,12 @@ export interface DashboardFilters {
   casinoId?: number;
 }
 
+export interface StateLevelStats {
+  state: string;
+  casinoCount: number;
+  offerCount: number;
+}
+
 /**
  * Gets the latest version number from the casinos table
  */
@@ -140,5 +146,71 @@ export async function getDashboardStats(
     totalStates,
     totalPromotions,
   };
+}
+
+/**
+ * Gets state-level statistics (casino count and offer count) for all states for a given version
+ * Returns statistics for all 50 US states, with 0 counts for states not in the database
+ */
+export async function getStateLevelStats(
+  version: number
+): Promise<StateLevelStats[]> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  // Get casino counts grouped by state
+  const casinoCounts = await db
+    .select({
+      state: casinos.state,
+      count: count(),
+    })
+    .from(casinos)
+    .where(eq(casinos.version, version))
+    .groupBy(casinos.state);
+
+  // Get offer counts grouped by state (requires join with casinos)
+  const offerCounts = await db
+    .select({
+      state: casinos.state,
+      count: count(),
+    })
+    .from(casinoOffers)
+    .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id))
+    .where(
+      and(
+        eq(casinoOffers.version, version),
+        eq(casinos.version, version)
+      )
+    )
+    .groupBy(casinos.state);
+
+  // Create maps for quick lookup
+  const casinoMap = new Map<string, number>();
+  const offerMap = new Map<string, number>();
+
+  casinoCounts.forEach((row) => {
+    casinoMap.set(row.state, Number(row.count));
+  });
+
+  offerCounts.forEach((row) => {
+    offerMap.set(row.state, Number(row.count));
+  });
+
+  // List of all 50 US states (abbreviations)
+  const allStates = [
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+    "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+    "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+    "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+    "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+  ];
+
+  // Return statistics for all states
+  return allStates.map((state) => ({
+    state,
+    casinoCount: casinoMap.get(state) ?? 0,
+    offerCount: offerMap.get(state) ?? 0,
+  }));
 }
 
