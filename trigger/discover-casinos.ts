@@ -55,7 +55,7 @@ async function searchCasinosForState(
   });
 
   // Construct search query prioritizing official sources
-  const query = `Find ALL licensed and operational casinos in ${stateFullName} (${state}), including BOTH physical casinos AND online casinos.
+  const query = `Find ALL licensed and operational ONLINE casinos in ${stateFullName} (${state}).
     Prioritize official sources including:
     - ${stateFullName} Division of Gaming Enforcement or Gaming Commission
     - ${stateFullName} Gaming Control Board
@@ -63,15 +63,13 @@ async function searchCasinosForState(
     - State gaming authority websites
     - Online casino licensing authorities
     
-    For each casino (physical or online), provide:
+    For each online casino, provide:
     - Casino name (full legal name)
-    - Casino type (e.g., Commercial Casino, Racino, Tribal Casino, Online Casino, etc.)
+    - Casino type (must be "Online Casino")
     - State (${state})
     - Source URLs (array of official regulatory pages or licensing authority websites where this information was found - include all sources that mention this casino)
     
-    Include both:
-    - Physical/land-based casinos
-    - Online casinos licensed to operate in ${stateFullName}
+    IMPORTANT: Only include ONLINE casinos licensed to operate in ${stateFullName}. Do NOT include physical/land-based casinos.
     
     Only include casinos that are currently licensed and operational.`;
 
@@ -255,9 +253,16 @@ ${newNamesList.map((n, i) => `${i + 1}. ${n}`).join("\n")}
 RULES:
 1. If a new casino name matches an existing name in the database (case-insensitive, ignoring punctuation variations), use the EXACT existing name from the database.
 2. If multiple new names refer to the same casino (e.g., "Caesars Palace" and "Caesar's Palace"), standardize them to one canonical name.
-3. Keep names consistent and professional (use full legal names when possible).
-4. Return a JSON object with "nameMapping" field containing original name -> standardized name pairs.
-5. Include ALL names in the mapping, even if they don't change (original -> original).
+3. REMOVE STATE NAMES and generic suffixes from casino names as much as possible. Remove state abbreviations (NJ, MI, PA, WV, NY, CT, etc.) and full state names (New Jersey, Michigan, Pennsylvania, West Virginia, New York, Connecticut, etc.) when they appear as suffixes or separate words. Also remove generic words like "Casino" when they appear as suffixes after the brand name. Examples:
+   - "Caesars Palace NJ" → "Caesars Palace"
+   - "BetMGM Michigan" → "BetMGM"
+   - "DraftKings Casino Pennsylvania" → "DraftKings"
+   - "FanDuel Casino WV" → "FanDuel"
+   - "Bet365 Casino PA" → "Bet365"
+   Only keep state names if they are truly part of the brand name (e.g., "New Jersey Online Casino" if that's the actual brand).
+4. Keep names consistent and professional (use full legal names when possible, but without state suffixes).
+5. Return a JSON object with "nameMapping" field containing original name -> standardized name pairs.
+6. Include ALL names in the mapping, even if they don't change (original -> original).
 
 Return ONLY valid JSON in this format:
 {
@@ -283,7 +288,7 @@ Return ONLY valid JSON in this format:
       {
         role: "system",
         content:
-          "You are a data quality expert specializing in name deduplication. Always return valid JSON.",
+          "You are a data quality expert specializing in name deduplication. Always remove state names, abbreviations, and generic suffixes like 'Casino' from casino names unless they are truly part of the brand. Always return valid JSON.",
       },
       {
         role: "user",

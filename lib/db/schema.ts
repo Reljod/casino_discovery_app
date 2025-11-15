@@ -1,5 +1,5 @@
-import { pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
-import { sql } from "drizzle-orm";
+import { pgTable, serial, text, timestamp, integer } from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
 
 export const casinos = pgTable("casinos", {
   id: serial("id").primaryKey(),
@@ -11,4 +11,27 @@ export const casinos = pgTable("casinos", {
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+export const casinoOffers = pgTable("casino_offers", {
+  id: serial("id").primaryKey(),
+  casinoId: integer("casino_id").notNull().references(() => casinos.id),
+  offerName: text("offer_name").notNull(),
+  offerType: text("offer_type"),
+  expectedDeposit: integer("expected_deposit"),
+  expectedBonus: integer("expected_bonus"),
+  sources: text("sources").array(), // Array of URLs from different sources where this offer information was found
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const casinosRelations = relations(casinos, ({ many }) => ({
+  offers: many(casinoOffers),
+}));
+
+export const casinoOffersRelations = relations(casinoOffers, ({ one }) => ({
+  casino: one(casinos, {
+    fields: [casinoOffers.casinoId],
+    references: [casinos.id],
+  }),
+}));
 
