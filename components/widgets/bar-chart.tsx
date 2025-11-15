@@ -85,6 +85,7 @@ interface CasinoOffer {
   expectedBonus: number | null;
   version: number;
   createdAt: string | null;
+  casinoName: string;
 }
 
 interface DataResponse {
@@ -183,6 +184,10 @@ function CasinosTable() {
               )}
             </button>
           );
+        },
+        cell: ({ row }) => {
+          const version = row.getValue("version") as number;
+          return version === 1 ? "New" : "Existing";
         },
         enableHiding: true,
       },
@@ -317,16 +322,6 @@ function CasinosTable() {
     <Card className="flex-1 flex flex-col h-[600px]">
       <CardHeader className="pb-3 flex-shrink-0">
         <CardTitle className="text-sm">All Casinos</CardTitle>
-        <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 rounded bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500"></div>
-            <span>New</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 rounded bg-gray-100 dark:bg-gray-900/30"></div>
-            <span>Old</span>
-          </div>
-        </div>
       </CardHeader>
       <CardContent className="flex-1 flex flex-col overflow-hidden min-h-0">
         <div className="flex-1 overflow-auto min-h-0">
@@ -417,7 +412,7 @@ function CasinosTable() {
 
 function OffersTable() {
   const [sorting, setSorting] = React.useState<SortingState>([
-    { id: "offerName", desc: false },
+    { id: "casinoName", desc: false },
   ]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
 
@@ -467,7 +462,32 @@ function OffersTable() {
             </button>
           );
         },
+        cell: ({ row }) => {
+          const version = row.getValue("version") as number;
+          return version === 1 ? "New" : "Existing";
+        },
         enableHiding: true,
+      },
+      {
+        accessorKey: "casinoName",
+        header: ({ column }) => {
+          return (
+            <button
+              className="flex items-center gap-1 hover:text-foreground text-xs"
+              onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+            >
+              Casino Name
+              {column.getIsSorted() === "asc" ? (
+                <ArrowUp className="h-3 w-3" />
+              ) : column.getIsSorted() === "desc" ? (
+                <ArrowDown className="h-3 w-3" />
+              ) : (
+                <ArrowUpDown className="h-3 w-3" />
+              )}
+            </button>
+          );
+        },
+        enableColumnFilter: true,
       },
       {
         accessorKey: "offerName",
@@ -609,7 +629,7 @@ function OffersTable() {
     return (
       <Card className="flex-1 flex flex-col">
         <CardHeader className="pb-3">
-          <CardTitle className="text-sm">Casino Offers</CardTitle>
+          <CardTitle className="text-sm">Casino Promotional Offers</CardTitle>
         </CardHeader>
         <CardContent className="flex-1 flex items-center justify-center">
           <p className="text-xs text-muted-foreground">Loading...</p>
@@ -622,7 +642,7 @@ function OffersTable() {
     return (
       <Card className="flex-1 flex flex-col">
         <CardHeader className="pb-3">
-          <CardTitle className="text-sm">Casino Offers</CardTitle>
+          <CardTitle className="text-sm">Casino Promotional Offers</CardTitle>
         </CardHeader>
         <CardContent className="flex-1 flex items-center justify-center">
           <p className="text-xs text-destructive">Error loading offers</p>
@@ -635,7 +655,7 @@ function OffersTable() {
     return (
       <Card className="flex-1 flex flex-col">
         <CardHeader className="pb-3">
-          <CardTitle className="text-sm">Casino Offers</CardTitle>
+          <CardTitle className="text-sm">Casino Promotional Offers</CardTitle>
         </CardHeader>
         <CardContent className="flex-1 flex items-center justify-center">
           <p className="text-xs text-muted-foreground">No offers found</p>
@@ -647,17 +667,7 @@ function OffersTable() {
   return (
     <Card className="flex-1 flex flex-col h-[600px]">
       <CardHeader className="pb-3 flex-shrink-0">
-        <CardTitle className="text-sm">Casino Offers</CardTitle>
-        <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 rounded bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500"></div>
-            <span>New</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 rounded bg-gray-100 dark:bg-gray-900/30"></div>
-            <span>Old</span>
-          </div>
-        </div>
+        <CardTitle className="text-sm">Casino Promotional Offers</CardTitle>
       </CardHeader>
       <CardContent className="flex-1 flex flex-col overflow-hidden min-h-0">
         <div className="flex-1 overflow-auto min-h-0">

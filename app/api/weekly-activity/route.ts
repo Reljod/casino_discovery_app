@@ -5,7 +5,7 @@ import {
 } from "@/lib/dashboard";
 import { db } from "@/lib/db";
 import { casinos, casinoOffers } from "@/lib/db/schema";
-import { eq, or, asc, and, gt } from "drizzle-orm";
+import { eq, asc } from "drizzle-orm";
 
 export async function GET(request: NextRequest) {
   try {
@@ -43,8 +43,8 @@ export async function GET(request: NextRequest) {
     const previousVersion = await getPreviousVersion();
 
     if (type === "casinos") {
-      // Fetch casinos from both latest and previous versions, sorted by name
-      const query = db
+      // Fetch all version 0 (previous version) casinos first
+      const version0Casinos = await db
         .select({
           id: casinos.id,
           name: casinos.name,
@@ -53,52 +53,55 @@ export async function GET(request: NextRequest) {
           createdAt: casinos.createdAt,
         })
         .from(casinos)
-        .where(or(eq(casinos.version, latestVersion), eq(casinos.version, previousVersion)));
+        .where(eq(casinos.version, previousVersion))
+        .orderBy(asc(casinos.name));
 
-      let results;
-      if (cursor) {
-        // For cursor-based pagination, we'll use name as cursor since we're sorting by name
-        const cursorName = cursor;
-        results = await db
-          .select({
-            id: casinos.id,
-            name: casinos.name,
-            state: casinos.state,
-            version: casinos.version,
-            createdAt: casinos.createdAt,
-          })
-          .from(casinos)
-          .where(
-            and(
-              or(eq(casinos.version, latestVersion), eq(casinos.version, previousVersion)),
-              gt(casinos.name, cursorName)
-            )
-          )
-          .orderBy(asc(casinos.name))
-          .limit(limit + 1);
-      } else {
-        results = await query.orderBy(asc(casinos.name)).limit(limit + 1);
+      // Fetch all version 1 (latest version) casinos
+      const version1Casinos = await db
+        .select({
+          id: casinos.id,
+          name: casinos.name,
+          state: casinos.state,
+          version: casinos.version,
+          createdAt: casinos.createdAt,
+        })
+        .from(casinos)
+        .where(eq(casinos.version, latestVersion))
+        .orderBy(asc(casinos.name));
+
+      // Create a lookup set for version 0 casinos (match on state + name)
+      const version0Lookup = new Set<string>();
+      for (const casino of version0Casinos) {
+        const key = `${casino.state}|${casino.name}`;
+        version0Lookup.add(key);
       }
 
-      // Remove duplicates based on state, name, and createdAt
-      // Prioritize old version (keep previous version when duplicates exist)
-      const seen = new Map<string, typeof results[0]>();
-      for (const item of results) {
-        const key = `${item.state}|${item.name}|${item.createdAt?.toISOString() || ''}`;
-        const existing = seen.get(key);
-        if (!existing || item.version < existing.version) {
-          seen.set(key, item);
-        }
-      }
-      const deduplicatedResults = Array.from(seen.values());
-      
-      // Sort by name (version sorting is handled by deduplication - old versions are kept)
-      deduplicatedResults.sort((a, b) => {
-        return a.name.localeCompare(b.name);
+      // Filter version 1 casinos to only include those that don't exist in version 0
+      const newVersion1Casinos = version1Casinos.filter((casino) => {
+        const key = `${casino.state}|${casino.name}`;
+        return !version0Lookup.has(key);
       });
 
-      const hasMore = deduplicatedResults.length > limit;
-      const items = hasMore ? deduplicatedResults.slice(0, limit) : deduplicatedResults;
+      // Combine: all version 0 items + filtered version 1 items (new only)
+      const allCasinos = [...version0Casinos, ...newVersion1Casinos];
+
+      // Apply cursor-based pagination if provided
+      let results = allCasinos;
+      if (cursor) {
+        const cursorIndex = allCasinos.findIndex((casino) => casino.name === cursor);
+        if (cursorIndex >= 0) {
+          results = allCasinos.slice(cursorIndex + 1);
+        } else {
+          // If cursor not found, find first item with name > cursor
+          results = allCasinos.filter((casino) => casino.name > cursor);
+        }
+      }
+
+      // Sort by name to ensure consistent ordering
+      results.sort((a, b) => a.name.localeCompare(b.name));
+
+      const hasMore = results.length > limit;
+      const items = hasMore ? results.slice(0, limit) : results;
 
       const lastItem = items.length > 0 ? items[items.length - 1] : null;
       const nextCursor = hasMore && lastItem ? lastItem.name : null;
@@ -114,8 +117,8 @@ export async function GET(request: NextRequest) {
         nextCursor,
       });
     } else {
-      // For offers, fetch from both latest and previous versions, sorted by offer name
-      const query = db
+      // Fetch all version 0 (previous version) offers first
+      const version0Offers = await db
         .select({
           id: casinoOffers.id,
           offerName: casinoOffers.offerName,
@@ -124,63 +127,77 @@ export async function GET(request: NextRequest) {
           expectedBonus: casinoOffers.expectedBonus,
           version: casinoOffers.version,
           createdAt: casinoOffers.createdAt,
+          casinoName: casinos.name,
         })
         .from(casinoOffers)
-        .where(
-          or(eq(casinoOffers.version, latestVersion), eq(casinoOffers.version, previousVersion))
-        );
+        .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id))
+        .where(eq(casinoOffers.version, previousVersion))
+        .orderBy(asc(casinos.name));
 
-      let results;
-      if (cursor) {
-        const cursorName = cursor;
-        results = await db
-          .select({
-            id: casinoOffers.id,
-            offerName: casinoOffers.offerName,
-            offerType: casinoOffers.offerType,
-            expectedDeposit: casinoOffers.expectedDeposit,
-            expectedBonus: casinoOffers.expectedBonus,
-            version: casinoOffers.version,
-            createdAt: casinoOffers.createdAt,
-          })
-          .from(casinoOffers)
-          .where(
-            and(
-              or(
-                eq(casinoOffers.version, latestVersion),
-                eq(casinoOffers.version, previousVersion)
-              ),
-              gt(casinoOffers.offerName, cursorName)
-            )
-          )
-          .orderBy(asc(casinoOffers.offerName))
-          .limit(limit + 1);
-      } else {
-        results = await query.orderBy(asc(casinoOffers.offerName)).limit(limit + 1);
+      // Fetch all version 1 (latest version) offers
+      const version1Offers = await db
+        .select({
+          id: casinoOffers.id,
+          offerName: casinoOffers.offerName,
+          offerType: casinoOffers.offerType,
+          expectedDeposit: casinoOffers.expectedDeposit,
+          expectedBonus: casinoOffers.expectedBonus,
+          version: casinoOffers.version,
+          createdAt: casinoOffers.createdAt,
+          casinoName: casinos.name,
+        })
+        .from(casinoOffers)
+        .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id))
+        .where(eq(casinoOffers.version, latestVersion))
+        .orderBy(asc(casinos.name));
+
+      // Create a lookup set for version 0 offers (match on offerName)
+      const version0Lookup = new Set<string>();
+      for (const offer of version0Offers) {
+        version0Lookup.add(offer.offerName);
       }
 
-      // Remove duplicates based on offerName and createdAt
-      // Prioritize old version (keep previous version when duplicates exist)
-      const seen = new Map<string, typeof results[0]>();
-      for (const item of results) {
-        const key = `${item.offerName}|${item.createdAt?.toISOString() || ''}`;
-        const existing = seen.get(key);
-        if (!existing || item.version < existing.version) {
-          seen.set(key, item);
-        }
-      }
-      const deduplicatedResults = Array.from(seen.values());
-      
-      // Sort by offerName (version sorting is handled by deduplication - old versions are kept)
-      deduplicatedResults.sort((a, b) => {
+      // Filter version 1 offers to only include those that don't exist in version 0
+      const newVersion1Offers = version1Offers.filter((offer) => {
+        return !version0Lookup.has(offer.offerName);
+      });
+
+      // Combine: all version 0 items + filtered version 1 items (new only)
+      const allOffers = [...version0Offers, ...newVersion1Offers];
+
+      // Sort by casinoName first, then offerName to ensure consistent ordering
+      allOffers.sort((a, b) => {
+        const casinoCompare = a.casinoName.localeCompare(b.casinoName);
+        if (casinoCompare !== 0) return casinoCompare;
         return a.offerName.localeCompare(b.offerName);
       });
 
-      const hasMore = deduplicatedResults.length > limit;
-      const items = hasMore ? deduplicatedResults.slice(0, limit) : deduplicatedResults;
+      // Apply cursor-based pagination if provided
+      let results = allOffers;
+      if (cursor) {
+        // Cursor format: "casinoName|offerName"
+        const [cursorCasinoName, cursorOfferName] = cursor.split("|");
+        const cursorIndex = allOffers.findIndex(
+          (offer) => offer.casinoName === cursorCasinoName && offer.offerName === cursorOfferName
+        );
+        if (cursorIndex >= 0) {
+          results = allOffers.slice(cursorIndex + 1);
+        } else {
+          // If cursor not found, find first item that comes after cursor
+          results = allOffers.filter((offer) => {
+            const casinoCompare = offer.casinoName.localeCompare(cursorCasinoName);
+            if (casinoCompare > 0) return true;
+            if (casinoCompare < 0) return false;
+            return offer.offerName > cursorOfferName;
+          });
+        }
+      }
+
+      const hasMore = results.length > limit;
+      const items = hasMore ? results.slice(0, limit) : results;
 
       const lastItem = items.length > 0 ? items[items.length - 1] : null;
-      const nextCursor = hasMore && lastItem ? lastItem.offerName : null;
+      const nextCursor = hasMore && lastItem ? `${lastItem.casinoName}|${lastItem.offerName}` : null;
 
       return NextResponse.json({
         items: items.map((item) => ({
@@ -191,6 +208,7 @@ export async function GET(request: NextRequest) {
           expectedBonus: item.expectedBonus,
           version: item.version,
           createdAt: item.createdAt?.toISOString() || null,
+          casinoName: item.casinoName,
         })),
         nextCursor,
       });
