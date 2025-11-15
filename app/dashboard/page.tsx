@@ -1,10 +1,96 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
 import { DataTable } from "@/components/widgets/data-table";
 import { PieChartWidget } from "@/components/widgets/pie-chart";
 import { LineChartWidget } from "@/components/widgets/line-chart";
 import { BarChartWidget } from "@/components/widgets/bar-chart";
 import { StatsWidget } from "@/components/widgets/stats";
 
+interface DashboardResponse {
+  version: number;
+  totalCasinos: number;
+  totalStates: number;
+  totalPromotions: number;
+  previous?: {
+    version: number;
+    totalCasinos: number;
+    totalStates: number;
+    totalPromotions: number;
+  };
+}
+
+async function fetchDashboardData(): Promise<DashboardResponse> {
+  const response = await fetch("/api/dashboard?version=latest");
+  if (!response.ok) {
+    throw new Error("Failed to fetch dashboard data");
+  }
+  return response.json();
+}
+
+function formatNumber(num: number): string {
+  return num.toLocaleString("en-US");
+}
+
+function calculatePercentageChange(
+  current: number,
+  previous: number | undefined
+): string {
+  if (!previous || previous === 0) {
+    return "+0%";
+  }
+  const change = ((current - previous) / previous) * 100;
+  const sign = change >= 0 ? "+" : "";
+  return `${sign}${change.toFixed(1)}%`;
+}
+
 export default function DashboardPage() {
+  const { data, isLoading, error } = useQuery<DashboardResponse>({
+    queryKey: ["dashboard"],
+    queryFn: fetchDashboardData,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background p-8">
+        <div className="mb-8">
+          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
+          <p className="text-muted-foreground mt-2">
+            Overview of your casino discovery analytics
+          </p>
+        </div>
+        <div className="flex items-center justify-center min-h-[400px]">
+          <p className="text-muted-foreground">Loading dashboard data...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-background p-8">
+        <div className="mb-8">
+          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
+          <p className="text-muted-foreground mt-2">
+            Overview of your casino discovery analytics
+          </p>
+        </div>
+        <div className="flex items-center justify-center min-h-[400px]">
+          <p className="text-destructive">
+            Error loading dashboard data. Please try again later.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const stats = data || {
+    version: 0,
+    totalCasinos: 0,
+    totalStates: 0,
+    totalPromotions: 0,
+  };
+
   return (
     <div className="min-h-screen bg-background p-8">
       <div className="mb-8">
@@ -18,21 +104,30 @@ export default function DashboardPage() {
         {/* Stats Widgets */}
         <StatsWidget
           title="Total Casinos"
-          value="1,234"
-          change="+12.5%"
-          description="from last month"
+          value={formatNumber(stats.totalCasinos)}
+          change={calculatePercentageChange(
+            stats.totalCasinos,
+            stats.previous?.totalCasinos
+          )}
+          description="from last day"
         />
         <StatsWidget
-          title="Active Users"
-          value="8,901"
-          change="+5.2%"
-          description="from last week"
+          title="Total States"
+          value={formatNumber(stats.totalStates)}
+          change={calculatePercentageChange(
+            stats.totalStates,
+            stats.previous?.totalStates
+          )}
+          description="from last day"
         />
         <StatsWidget
-          title="Revenue"
-          value="$45.2K"
-          change="+18.3%"
-          description="from last month"
+          title="Total Promotions"
+          value={formatNumber(stats.totalPromotions)}
+          change={calculatePercentageChange(
+            stats.totalPromotions,
+            stats.previous?.totalPromotions
+          )}
+          description="from last day"
         />
 
         {/* Charts */}
