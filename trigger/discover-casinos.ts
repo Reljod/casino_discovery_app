@@ -8,7 +8,7 @@ interface CasinoResult {
   name: string;
   type: string;
   state: string;
-  sourceUrl?: string;
+  sourceUrls?: string[];
 }
 
 /**
@@ -39,7 +39,7 @@ async function searchCasinosForState(
     - Casino name (full legal name)
     - Casino type (e.g., Commercial Casino, Racino, Tribal Casino, Online Casino, etc.)
     - State (${state})
-    - Source URL (the official regulatory page or licensing authority website where this information was found)
+    - Source URLs (array of official regulatory pages or licensing authority websites where this information was found - include all sources that mention this casino)
     
     Include both:
     - Physical/land-based casinos
@@ -88,10 +88,13 @@ async function searchCasinosForState(
                   type: "string",
                   description: "State code (e.g., NJ, MI, PA, WV)",
                 },
-                sourceUrl: {
-                  type: "string",
+                sourceUrls: {
+                  type: "array",
+                  items: {
+                    type: "string",
+                  },
                   description:
-                    "URL of the official source where this casino information was found (regulatory website, licensing authority, etc.)",
+                    "Array of URLs from official sources where this casino information was found (regulatory websites, licensing authorities, etc.). Include all sources that mention this casino.",
                 },
               },
               required: ["name", "type", "state"],
@@ -156,21 +159,33 @@ async function searchCasinosForState(
       return [];
     }
 
-    // Validate and filter results, adding source URLs
+    // Validate and filter results, collecting all source URLs
     const casinoResults: CasinoResult[] = parsedResults
       .map((item: any, index: number) => {
-        // Use sourceUrl from structured output if provided, otherwise use first available source URL
-        const sourceUrl =
-          item.sourceUrl ||
-          (sourceUrls.length > 0
-            ? sourceUrls[0] // Use first source URL as fallback
-            : undefined);
+        // Collect source URLs from multiple sources:
+        // 1. From structured output (if provided as array or string)
+        // 2. From Perplexity citations/search results
+        const structuredSourceUrls = Array.isArray(item.sourceUrls)
+          ? item.sourceUrls
+          : item.sourceUrl
+          ? [item.sourceUrl]
+          : [];
+
+        // Combine structured output URLs with all available citations/search results
+        // Remove duplicates
+        const allSourceUrls = [
+          ...structuredSourceUrls,
+          ...sourceUrls,
+        ].filter((url, idx, arr) => {
+          if (typeof url !== "string" || !url.startsWith("http")) return false;
+          return arr.indexOf(url) === idx; // Remove duplicates
+        });
 
         return {
           name: item.name || "",
           type: item.type || "Unknown",
           state: item.state || state,
-          sourceUrl: sourceUrl,
+          sourceUrls: allSourceUrls.length > 0 ? allSourceUrls : undefined,
         };
       })
       .filter(
@@ -206,27 +221,42 @@ async function upsertCasino(casino: CasinoResult): Promise<void> {
     .limit(1);
 
   if (existing.length > 0) {
+    // Merge source URLs: combine existing and new, remove duplicates
+    const existingUrls = (existing[0].sourceUrls as string[]) || [];
+    const newUrls = casino.sourceUrls || [];
+    const mergedUrls = [
+      ...existingUrls,
+      ...newUrls,
+    ].filter((url, idx, arr) => {
+      if (typeof url !== "string" || !url.startsWith("http")) return false;
+      return arr.indexOf(url) === idx; // Remove duplicates
+    });
+
     // Update existing casino
     await db
       .update(casinos)
       .set({
         type: casino.type || existing[0].type,
-        sourceUrl: casino.sourceUrl || existing[0].sourceUrl,
+        sourceUrls: mergedUrls.length > 0 ? mergedUrls : existing[0].sourceUrls,
         updatedAt: new Date(),
       })
       .where(eq(casinos.id, existing[0].id));
 
-    logger.log(`Updated casino: ${casino.name} in ${casino.state}`);
+    logger.log(`Updated casino: ${casino.name} in ${casino.state}`, {
+      sourceUrlsCount: mergedUrls.length,
+    });
   } else {
     // Insert new casino
     await db.insert(casinos).values({
       name: casino.name,
       type: casino.type,
       state: casino.state,
-      sourceUrl: casino.sourceUrl,
+      sourceUrls: casino.sourceUrls || [],
     });
 
-    logger.log(`Inserted new casino: ${casino.name} in ${casino.state}`);
+    logger.log(`Inserted new casino: ${casino.name} in ${casino.state}`, {
+      sourceUrlsCount: casino.sourceUrls?.length || 0,
+    });
   }
 }
 
