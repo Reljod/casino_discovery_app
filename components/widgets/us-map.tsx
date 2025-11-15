@@ -123,8 +123,19 @@ async function fetchStateStats(): Promise<StatesResponse> {
   return response.json();
 }
 
+interface TooltipData {
+  stateCode: string;
+  stateName: string;
+  casinoCount: number;
+  offerCount: number;
+  missingCasinos: number;
+  x: number;
+  y: number;
+}
+
 export function USMapWidget() {
   const [metric, setMetric] = useState<"casinos" | "offers" | "missing">("missing");
+  const [tooltip, setTooltip] = useState<TooltipData | null>(null);
 
   const { data, isLoading, error } = useQuery<StatesResponse>({
     queryKey: ["state-stats"],
@@ -185,6 +196,68 @@ export function USMapWidget() {
       )
     : 0;
 
+  // Helper function to get all stats for a state
+  const getStateInfo = (stateCode: string) => {
+    const stats = stateStatsMap.get(stateCode);
+    const prevStats = previousStatsMap.get(stateCode);
+    const casinoCount = stats?.casinoCount ?? 0;
+    const offerCount = stats?.offerCount ?? 0;
+    const previousCasinoCount = prevStats?.casinoCount ?? 0;
+    const missingCasinos = Math.max(0, casinoCount - previousCasinoCount);
+    
+    return {
+      casinoCount,
+      offerCount,
+      missingCasinos,
+    };
+  };
+
+  // Handle mouse move on geography
+  const handleGeographyMouseMove = (
+    geo: any,
+    event: any
+  ) => {
+    const stateCode = (geo.properties?.name ? STATE_NAME_TO_CODE[geo.properties.name] : "") ||
+                     geo.properties?.STUSPS || 
+                     geo.properties?.stusps || 
+                     geo.properties?.postal || 
+                     geo.properties?.abbrev ||
+                     "";
+    
+    if (!stateCode) return;
+
+    const stateName = STATE_NAMES[stateCode] || stateCode;
+    const info = getStateInfo(stateCode);
+    
+    // Get mouse position relative to the map container
+    const mapContainer = (event.currentTarget || event.target)?.closest('svg')?.parentElement;
+    if (!mapContainer) return;
+    
+    const rect = mapContainer.getBoundingClientRect();
+    const clientX = event.clientX || (event.nativeEvent?.clientX);
+    const clientY = event.clientY || (event.nativeEvent?.clientY);
+    
+    if (clientX === undefined || clientY === undefined) return;
+    
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+
+    setTooltip({
+      stateCode,
+      stateName,
+      casinoCount: info.casinoCount,
+      offerCount: info.offerCount,
+      missingCasinos: info.missingCasinos,
+      x,
+      y,
+    });
+  };
+
+  // Handle mouse leave
+  const handleGeographyMouseLeave = () => {
+    setTooltip(null);
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -217,7 +290,7 @@ export function USMapWidget() {
           </div>
         )}
         {!isLoading && !error && data && (
-          <div className="w-full">
+          <div className="w-full relative">
             <ComposableMap
               projection="geoAlbersUsa"
               projectionConfig={{
@@ -259,6 +332,8 @@ export function USMapWidget() {
                         fill={fill}
                         stroke={stroke}
                         strokeWidth={0.5}
+                        onMouseMove={(event) => handleGeographyMouseMove(geo, event)}
+                        onMouseLeave={handleGeographyMouseLeave}
                         style={{
                           default: { outline: "none" },
                           hover: {
@@ -396,6 +471,35 @@ export function USMapWidget() {
                 }}
               </Geographies>
             </ComposableMap>
+            {/* Tooltip */}
+            {tooltip && (
+              <div
+                className="absolute z-50 bg-popover border border-border rounded-lg shadow-lg p-3 pointer-events-none min-w-[180px]"
+                style={{
+                  left: `${Math.min(tooltip.x + 10, 800 - 200)}px`,
+                  top: `${Math.max(tooltip.y - 10, 10)}px`,
+                  transform: tooltip.y < 100 ? 'translateY(0)' : 'translateY(-100%)',
+                }}
+              >
+                <div className="text-sm font-semibold mb-2 text-popover-foreground">
+                  {tooltip.stateName}
+                </div>
+                <div className="space-y-1 text-xs">
+                  <div className="flex justify-between gap-4">
+                    <span className="text-muted-foreground">Casinos:</span>
+                    <span className="font-medium text-popover-foreground">{tooltip.casinoCount}</span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-muted-foreground">Offers:</span>
+                    <span className="font-medium text-popover-foreground">{tooltip.offerCount}</span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-muted-foreground">Missing Casinos:</span>
+                    <span className="font-medium text-popover-foreground">{tooltip.missingCasinos}</span>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="mt-4 flex items-center justify-center gap-4 text-sm text-muted-foreground">
               <div className="flex items-center gap-2">
                 <div className={`w-4 h-4 rounded ${
