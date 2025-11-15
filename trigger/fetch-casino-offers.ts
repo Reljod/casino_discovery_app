@@ -36,7 +36,7 @@ const CasinoOfferListSchema = z.array(CasinoOfferSchema);
 
 // Zod schema for offer deduplication mapping
 const OfferDeduplicationSchema = z.object({
-  nameMapping: z.record(z.string(), z.string()).describe("Map of original offer name to deduplicated/standardized offer name"),
+  nameMapping: z.record(z.string(), z.string()).describe("Map of \"<casino-name>: <offer-name>\" to deduplicated/standardized offer name (just the offer name, not including casino)"),
 });
 
 // State code to full name mapping for Perplexity location filter
@@ -421,10 +421,11 @@ async function getExistingOfferNames(): Promise<{
 
 /**
  * Uses Grok (xAI) to deduplicate casino offer names
- * Returns a map of original offer name -> standardized offer name
+ * Only deduplicates offers within the same casino
+ * Returns a map of "<casino-name>: <offer-name>" -> standardized offer name
  */
 async function deduplicateOfferNames(
-  offerNames: string[],
+  offersWithCasinos: Array<{ casinoName: string; offerName: string }>,
   existingNames: { caseInsensitiveSet: Set<string>; originalNames: string[] }
 ): Promise<Map<string, string>> {
   if (!process.env.XAI_API_KEY && !process.env.GROK_API_KEY) {
@@ -446,35 +447,51 @@ async function deduplicateOfferNames(
 
   // Create prompt with existing names and new names
   const existingNamesList = existingNames.originalNames.sort();
-  const newNamesList = offerNames.sort();
+  
+  // Group offers by casino name for better organization
+  const offersByCasino = new Map<string, string[]>();
+  for (const offer of offersWithCasinos) {
+    if (!offersByCasino.has(offer.casinoName)) {
+      offersByCasino.set(offer.casinoName, []);
+    }
+    offersByCasino.get(offer.casinoName)!.push(offer.offerName);
+  }
+  
+  // Create list of "<casino-name>: <offer-name>" entries
+  const casinoOfferKeys = offersWithCasinos.map(o => `"${o.casinoName}: ${o.offerName}"`).sort();
 
-  const prompt = `You are a data deduplication expert. Your task is to identify duplicate casino offer names and create a mapping from original names to standardized names.
+  const prompt = `You are a data deduplication expert. Your task is to identify duplicate casino offer names WITHIN THE SAME CASINO and create a mapping from "<casino-name>: <offer-name>" to standardized offer names.
+
+CRITICAL: Only deduplicate offers that belong to the SAME CASINO. Offers from different casinos should NEVER be deduplicated together, even if they have similar names.
 
 EXISTING OFFER NAMES IN DATABASE (use these exact names if a new offer matches):
 ${existingNamesList.length > 0 ? existingNamesList.map((n, i) => `${i + 1}. ${n}`).join("\n") : "None"}
 
-NEW OFFER NAMES TO DEDUPLICATE:
-${newNamesList.map((n, i) => `${i + 1}. ${n}`).join("\n")}
+NEW OFFERS TO DEDUPLICATE (format: "<casino-name>: <offer-name>"):
+${casinoOfferKeys.map((key, i) => `${i + 1}. ${key}`).join("\n")}
 
 RULES:
-1. If a new offer name matches an existing name in the database (case-insensitive, ignoring punctuation variations), use the EXACT existing name from the database.
-2. If multiple new names refer to the same promotional offer (e.g., "100% Match Bonus" and "100% Match Bonus on First Deposit"), standardize them to one canonical name.
-3. Keep names consistent and professional (use the most complete/descriptive version when possible).
-4. Return a JSON object with "nameMapping" field containing original name -> standardized name pairs.
-5. Include ALL names in the mapping, even if they don't change (original -> original).
+1. ONLY deduplicate offers that belong to the SAME CASINO. Never deduplicate offers from different casinos.
+2. If a new offer name (for a specific casino) matches an existing name in the database (case-insensitive, ignoring punctuation variations), use the EXACT existing name from the database.
+3. If multiple offers from the SAME CASINO refer to the same promotional offer (e.g., "100% Match Bonus" and "100% Match Bonus on First Deposit"), standardize them to one canonical name.
+4. Keep names consistent and professional (use the most complete/descriptive version when possible).
+5. Return a JSON object with "nameMapping" field containing "<casino-name>: <offer-name>" -> standardized offer name pairs.
+6. CRITICAL: The standardized name must be JUST the offer name - NEVER include the casino name or state name. If the offer name contains the casino name or state name (e.g., "New Jersey", "NJ", "Michigan", "MI", etc.), remove it completely.
+7. Include ALL entries in the mapping, even if they don't change.
 
 Return ONLY valid JSON in this format:
 {
   "nameMapping": {
-    "Original Offer Name 1": "Standardized Offer Name 1",
-    "Original Offer Name 2": "Standardized Offer Name 2",
+    "<casino-name>: <original-offer-name>": "Standardized Offer Name",
+    "<casino-name>: <original-offer-name>": "Standardized Offer Name",
     ...
   }
 }`;
 
   logger.log("Deduplicating casino offer names with Grok", {
-    newOfferNamesCount: offerNames.length,
+    newOfferNamesCount: offersWithCasinos.length,
     existingOfferNamesCount: existingNames.originalNames.length,
+    casinosCount: offersByCasino.size,
   });
 
   try {
@@ -526,7 +543,7 @@ Return ONLY valid JSON in this format:
       mappedToExisting,
       trulyNew,
       existingNamesProvided: existingNames.originalNames.length,
-      newNamesProvided: offerNames.length,
+      newNamesProvided: offersWithCasinos.length,
     });
 
     return mapping;
@@ -585,7 +602,7 @@ export const fetchCasinoOffersForBatch = task({
 });
 
 /**
- * Task: Deduplicates casino offers by offer name
+ * Task: Deduplicates casino offers by offer name (only within same casino)
  */
 export const deduplicateCasinoOffers = task({
   id: "deduplicate-casino-offers",
@@ -595,33 +612,33 @@ export const deduplicateCasinoOffers = task({
     minTimeoutInMs: 1000,
     maxTimeoutInMs: 30000,
   },
-  run: async (payload: { offerNames: string[] }) => {
-    const { offerNames } = payload;
+  run: async (payload: { offersWithCasinos: Array<{ casinoName: string; offerName: string }> }) => {
+    const { offersWithCasinos } = payload;
 
     if (!db) {
       throw new Error("Database connection not available");
     }
 
-    logger.log(`Starting offer deduplication for ${offerNames.length} offers`, {
-      offerNamesCount: offerNames.length,
+    logger.log(`Starting offer deduplication for ${offersWithCasinos.length} offers`, {
+      offersCount: offersWithCasinos.length,
     });
 
     metadata
       .set("status", "deduplicating")
-      .set("offerNamesCount", offerNames.length);
+      .set("offersCount", offersWithCasinos.length);
 
     try {
       // Get existing offer names from database
       const existingOfferNames = await getExistingOfferNames();
       
-      const nameMapping = await deduplicateOfferNames(offerNames, existingOfferNames);
+      const nameMapping = await deduplicateOfferNames(offersWithCasinos, existingOfferNames);
 
       metadata
         .set("status", "completed")
         .set("uniqueOffers", nameMapping.size);
 
       logger.log(`Completed offer deduplication`, {
-        originalCount: offerNames.length,
+        originalCount: offersWithCasinos.length,
         uniqueCount: nameMapping.size,
       });
 
@@ -629,7 +646,7 @@ export const deduplicateCasinoOffers = task({
     } catch (error: any) {
       metadata.set("status", "failed").set("error", error.message);
       logger.error(`Failed to deduplicate offers`, {
-        offerNamesCount: offerNames.length,
+        offersCount: offersWithCasinos.length,
         error: error.message,
       });
       throw error;
@@ -791,19 +808,50 @@ export const discoverCasinoOffers = task({
       uniqueExistingNames: existingOfferNames.originalNames.length,
     });
 
-    // Get all unique offer names to deduplicate
-    const uniqueOfferNames = Array.from(
-      new Set(allOffers.map((o) => o.offerName.trim()))
-    );
+    // Create maps of casinoId -> casino name and casinoId -> state for lookup
+    const casinoIdToName = new Map<number, string>();
+    const casinoIdToState = new Map<number, string>();
+    for (const casino of allCasinos) {
+      casinoIdToName.set(casino.id, casino.name);
+      casinoIdToState.set(casino.id, casino.state || "");
+    }
+    
+    // Create a map of state codes to full state names for removal
+    const stateCodeToFullName: Record<string, string> = {
+      "NJ": "New Jersey",
+      "MI": "Michigan",
+      "PA": "Pennsylvania",
+      "WV": "West Virginia",
+    };
+
+    // Prepare offers with casino names for deduplication
+    const offersWithCasinos = allOffers.map((offer) => {
+      const casinoName = casinoIdToName.get(offer.casinoId) || "Unknown Casino";
+      return {
+        casinoName,
+        offerName: offer.offerName.trim(),
+      };
+    });
+
+    // Get unique "<casino-name>: <offer-name>" combinations
+    // Use a Map to deduplicate while preserving the original structure
+    const uniqueOffersMap = new Map<string, { casinoName: string; offerName: string }>();
+    for (const offer of offersWithCasinos) {
+      const key = `${offer.casinoName}: ${offer.offerName}`;
+      if (!uniqueOffersMap.has(key)) {
+        uniqueOffersMap.set(key, offer);
+      }
+    }
+    const uniqueOffersWithCasinos = Array.from(uniqueOffersMap.values());
 
     logger.log(`Starting deduplication`, {
-      newUniqueNames: uniqueOfferNames.length,
+      newUniqueCasinoOfferCombos: uniqueOffersWithCasinos.length,
       existingUniqueNames: existingOfferNames.originalNames.length,
       totalOffersFound: allOffers.length,
     });
 
-    // Deduplicate names using Grok
-    const nameMapping = await deduplicateOfferNames(uniqueOfferNames, existingOfferNames);
+    // Deduplicate names using Grok (only within same casino)
+    const nameMapping = await deduplicateOfferNames(uniqueOffersWithCasinos, existingOfferNames);
 
     // Update all offers with deduplicated names
     // Create a case-insensitive lookup map for the name mapping
@@ -813,11 +861,57 @@ export const discoverCasinoOffers = task({
     }
 
     const deduplicatedOffers: CasinoOfferResult[] = allOffers.map((offer) => {
-      const lookupKey = offer.offerName.trim();
-      const standardizedName =
+      const casinoName = casinoIdToName.get(offer.casinoId) || "Unknown Casino";
+      const lookupKey = `${casinoName}: ${offer.offerName.trim()}`;
+      let standardizedName =
         nameMapping.get(lookupKey) ||
         caseInsensitiveMapping.get(lookupKey.toLowerCase()) ||
-        lookupKey;
+        offer.offerName.trim();
+      
+      // Ensure casino name and state name are not included in the offer name
+      // Remove any casino name prefix that might have been included
+      const casinoNameLower = casinoName.toLowerCase();
+      let standardizedNameLower = standardizedName.toLowerCase();
+      
+      // Check if offer name starts with casino name (with or without colon/separator)
+      if (standardizedNameLower.startsWith(casinoNameLower)) {
+        // Remove casino name prefix and any following separator (": ", " - ", etc.)
+        standardizedName = standardizedName.substring(casinoName.length).trim();
+        // Remove leading separators
+        standardizedName = standardizedName.replace(/^[:-\s]+/, "").trim();
+        standardizedNameLower = standardizedName.toLowerCase();
+      }
+      
+      // Remove state name (both code and full name) from offer name
+      const stateCode = casinoIdToState.get(offer.casinoId) || "";
+      const stateFullName = stateCode ? stateCodeToFullName[stateCode] : "";
+      
+      // Remove state code if present
+      if (stateCode && standardizedNameLower.includes(stateCode.toLowerCase())) {
+        // Remove state code and surrounding separators
+        standardizedName = standardizedName
+          .replace(new RegExp(`\\b${stateCode}\\b`, "gi"), "")
+          .replace(/[:-\s]+/g, " ")
+          .trim();
+        standardizedNameLower = standardizedName.toLowerCase();
+      }
+      
+      // Remove full state name if present
+      if (stateFullName) {
+        const stateFullNameLower = stateFullName.toLowerCase();
+        // Check if state name appears anywhere in the offer name
+        if (standardizedNameLower.includes(stateFullNameLower)) {
+          // Remove state name and surrounding separators
+          standardizedName = standardizedName
+            .replace(new RegExp(`\\b${stateFullName}\\b`, "gi"), "")
+            .replace(/[:-\s]+/g, " ")
+            .trim();
+        }
+      }
+      
+      // Clean up any extra whitespace
+      standardizedName = standardizedName.replace(/\s+/g, " ").trim();
+      
       return {
         ...offer,
         offerName: standardizedName,
@@ -841,7 +935,7 @@ export const discoverCasinoOffers = task({
     const trulyNew = standardizedUniqueNames.size - mappedToExisting;
 
     logger.log(`Deduplication complete. Updated ${allOffers.length} offers with standardized names`, {
-      originalUniqueNames: uniqueOfferNames.length,
+      originalUniqueCasinoOfferCombos: uniqueOffersWithCasinos.length,
       standardizedUniqueNames: standardizedUniqueNames.size,
       mappedToExisting,
       trulyNew,
