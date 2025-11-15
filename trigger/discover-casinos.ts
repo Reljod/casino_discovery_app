@@ -4,7 +4,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { z } from "zod";
 import { db } from "../lib/db";
 import { casinos } from "../lib/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, max } from "drizzle-orm";
 
 interface CasinoResult {
   name: string;
@@ -178,7 +178,7 @@ async function searchCasinosForState(
 }
 
 /**
- * Gets all existing casino names from the database
+ * Gets all existing casino names from the database (only from latest version)
  * Returns both a Set for case-insensitive lookup and the unique original names array
  */
 async function getExistingCasinoNames(): Promise<{
@@ -189,7 +189,19 @@ async function getExistingCasinoNames(): Promise<{
     throw new Error("Database connection not available");
   }
 
-  const existingCasinos = await db.select({ name: casinos.name }).from(casinos);
+  // Get max version first
+  const maxVersionResult = await db
+    .select({ maxVersion: max(casinos.version) })
+    .from(casinos);
+  
+  const maxVersion = maxVersionResult[0]?.maxVersion ?? 0;
+
+  // Get casinos only from latest version
+  const existingCasinos = await db
+    .select({ name: casinos.name })
+    .from(casinos)
+    .where(eq(casinos.version, maxVersion));
+  
   const allNames = existingCasinos.map((c) => c.name.trim());
   
   // Deduplicate names (case-insensitive) while preserving original casing
@@ -361,61 +373,31 @@ function generateCasinoCode(name: string, state: string): string {
 }
 
 /**
- * Stores or updates a casino in the database
+ * Inserts a casino in the database with the specified version
  */
-async function upsertCasino(casino: CasinoResult & { code?: string }): Promise<void> {
+async function insertCasino(
+  casino: CasinoResult & { code?: string },
+  version: number
+): Promise<void> {
   if (!db) {
     throw new Error("Database connection not available");
   }
 
-  // Check if casino already exists (by name and state)
-  const existing = await db
-    .select()
-    .from(casinos)
-    .where(and(eq(casinos.name, casino.name), eq(casinos.state, casino.state)))
-    .limit(1);
+  // Always insert new casino record with the specified version
+  await db.insert(casinos).values({
+    name: casino.name,
+    type: casino.type,
+    state: casino.state,
+    code: casino.code,
+    sourceUrls: casino.sourceUrls || [],
+    version,
+  });
 
-  if (existing.length > 0) {
-    // Merge source URLs: combine existing and new, remove duplicates
-    const existingUrls = (existing[0].sourceUrls as string[]) || [];
-    const newUrls = casino.sourceUrls || [];
-    const mergedUrls = [
-      ...existingUrls,
-      ...newUrls,
-    ].filter((url, idx, arr) => {
-      if (typeof url !== "string" || !url.startsWith("http")) return false;
-      return arr.indexOf(url) === idx; // Remove duplicates
-    });
-
-    // Update existing casino
-    await db
-      .update(casinos)
-      .set({
-        type: casino.type || existing[0].type,
-        code: casino.code || existing[0].code,
-        sourceUrls: mergedUrls.length > 0 ? mergedUrls : existing[0].sourceUrls,
-        updatedAt: new Date(),
-      })
-      .where(eq(casinos.id, existing[0].id));
-
-    logger.log(`Updated casino: ${casino.name} in ${casino.state}`, {
-      sourceUrlsCount: mergedUrls.length,
-    });
-  } else {
-    // Insert new casino
-    await db.insert(casinos).values({
-      name: casino.name,
-      type: casino.type,
-      state: casino.state,
-      code: casino.code,
-      sourceUrls: casino.sourceUrls || [],
-    });
-
-    logger.log(`Inserted new casino: ${casino.name} in ${casino.state}`, {
-      sourceUrlsCount: casino.sourceUrls?.length || 0,
-      code: casino.code,
-    });
-  }
+  logger.log(`Inserted casino: ${casino.name} in ${casino.state} (version ${version})`, {
+    sourceUrlsCount: casino.sourceUrls?.length || 0,
+    code: casino.code,
+    version,
+  });
 }
 
 /**
@@ -493,7 +475,24 @@ export const discoverCasinos = task({
       states: targetStates.map((s) => s.code),
     });
 
-    metadata.set("status", "triggering").set("totalStates", targetStates.length);
+    if (!db) {
+      throw new Error("Database connection not available");
+    }
+
+    // Get max version and calculate new version
+    const maxVersionResult = await db
+      .select({ maxVersion: max(casinos.version) })
+      .from(casinos);
+    
+    const maxVersion = maxVersionResult[0]?.maxVersion ?? -1;
+    const newVersion = maxVersion + 1;
+
+    logger.log(`Calculated new version: ${newVersion} (max existing: ${maxVersion})`, {
+      maxVersion,
+      newVersion,
+    });
+
+    metadata.set("status", "triggering").set("totalStates", targetStates.length).set("version", newVersion);
 
     // Trigger all state tasks simultaneously using batchTriggerAndWait
     const batchResults = await discoverCasinosForState.batchTriggerAndWait(
@@ -558,11 +557,7 @@ export const discoverCasinos = task({
 
     logger.log(`Deduplicating ${allCasinos.length} casino names with Grok`);
 
-    if (!db) {
-      throw new Error("Database connection not available");
-    }
-
-    // Get existing casino names from database
+    // Get existing casino names from database (only from latest version)
     const existingNames = await getExistingCasinoNames();
     logger.log(`Retrieved existing casino names from database`, {
       uniqueExistingNames: existingNames.originalNames.length,
@@ -641,30 +636,15 @@ export const discoverCasinos = task({
     // Store all casinos in database
     metadata.set("status", "storing").set("totalCasinos", casinosWithCodes.length);
 
-    logger.log(`Storing ${casinosWithCodes.length} casinos in database`);
+    logger.log(`Storing ${casinosWithCodes.length} casinos in database (version ${newVersion})`);
 
     let storedCount = 0;
-    let updatedCount = 0;
     let errorCount = 0;
 
     for (const casino of casinosWithCodes) {
       try {
-        // Check if this is a new casino or update
-        const existing = await db
-          .select()
-          .from(casinos)
-          .where(
-            and(eq(casinos.name, casino.name), eq(casinos.state, casino.state))
-          )
-          .limit(1);
-
-        if (existing && existing.length > 0) {
-          updatedCount++;
-        } else {
-          storedCount++;
-        }
-
-        await upsertCasino(casino);
+        await insertCasino(casino, newVersion);
+        storedCount++;
       } catch (error: any) {
         errorCount++;
         logger.error(`Failed to store casino: ${casino.name}`, {
@@ -678,15 +658,15 @@ export const discoverCasinos = task({
     metadata
       .set("status", "completed")
       .set("storedCount", storedCount)
-      .set("updatedCount", updatedCount)
-      .set("errorCount", errorCount);
+      .set("errorCount", errorCount)
+      .set("version", newVersion);
 
     const summary = {
       totalFound: allCasinos.length,
       deduplicated: casinosWithCodes.length,
       stored: storedCount,
-      updated: updatedCount,
       errors: errorCount,
+      version: newVersion,
       byState: results,
     };
 

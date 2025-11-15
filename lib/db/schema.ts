@@ -8,6 +8,7 @@ export const casinos = pgTable("casinos", {
   state: text("state").notNull(), // NJ, MI, PA, WV
   code: text("code"), // Unique casino code with state (e.g., "CP-NJ", "B-MI")
   sourceUrls: text("source_urls").array(), // Array of URLs from different sources where this casino information was found
+  version: integer("version").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -20,6 +21,7 @@ export const casinoOffers = pgTable("casino_offers", {
   expectedDeposit: integer("expected_deposit"),
   expectedBonus: integer("expected_bonus"),
   sources: text("sources").array(), // Array of URLs from different sources where this offer information was found
+  version: integer("version").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

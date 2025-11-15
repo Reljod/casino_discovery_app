@@ -4,7 +4,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { z } from "zod";
 import { db } from "../lib/db";
 import { casinos, casinoOffers } from "../lib/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, max } from "drizzle-orm";
 
 interface CasinoOfferResult {
   offerName: string;
@@ -293,17 +293,17 @@ ${casinosJson}
 }
 
 /**
- * Stores offers in the database
+ * Stores offers in the database with the specified version
  */
 async function storeOffers(
-  offers: CasinoOfferResult[]
-): Promise<{ stored: number; updated: number; errors: number }> {
+  offers: CasinoOfferResult[],
+  version: number
+): Promise<{ stored: number; errors: number }> {
   if (!db) {
     throw new Error("Database connection not available");
   }
 
   let stored = 0;
-  let updated = 0;
   let errors = 0;
 
   for (const offer of offers) {
@@ -317,60 +317,19 @@ async function storeOffers(
         continue;
       }
 
-      // Check if offer already exists (by casino_id and offer_name)
-      const existing = await db
-        .select()
-        .from(casinoOffers)
-        .where(
-          and(
-            eq(casinoOffers.casinoId, casinoId),
-            eq(casinoOffers.offerName, offer.offerName)
-          )
-        )
-        .limit(1);
+      // Always insert new offer record with the specified version
+      await db.insert(casinoOffers).values({
+        casinoId,
+        offerName: offer.offerName,
+        offerType: offer.offerType,
+        expectedDeposit: offer.expectedDeposit,
+        expectedBonus: offer.expectedBonus,
+        sources: offer.sources || [],
+        version,
+      });
 
-      if (existing.length > 0) {
-        // Merge source URLs: combine existing and new, remove duplicates
-        const existingUrls = (existing[0].sources as string[]) || [];
-        const newUrls = offer.sources || [];
-        const mergedUrls = [
-          ...existingUrls,
-          ...newUrls,
-        ].filter((url, idx, arr) => {
-          if (typeof url !== "string" || !url.startsWith("http")) return false;
-          return arr.indexOf(url) === idx; // Remove duplicates
-        });
-
-        // Update existing offer
-        await db
-          .update(casinoOffers)
-          .set({
-            offerType: offer.offerType || existing[0].offerType,
-            expectedDeposit: offer.expectedDeposit ?? existing[0].expectedDeposit,
-            expectedBonus: offer.expectedBonus ?? existing[0].expectedBonus,
-            sources: mergedUrls.length > 0 ? mergedUrls : existing[0].sources,
-            updatedAt: new Date(),
-          })
-          .where(eq(casinoOffers.id, existing[0].id));
-
-        updated++;
-        logger.log(`Updated offer: ${offer.offerName} for casino ID ${casinoId}`, {
-          sourcesCount: mergedUrls.length,
-        });
-      } else {
-        // Insert new offer
-        await db.insert(casinoOffers).values({
-          casinoId,
-          offerName: offer.offerName,
-          offerType: offer.offerType,
-          expectedDeposit: offer.expectedDeposit,
-          expectedBonus: offer.expectedBonus,
-          sources: offer.sources || [],
-        });
-
-        stored++;
-        logger.log(`Inserted new offer: ${offer.offerName} for casino ID ${casinoId}`);
-      }
+      stored++;
+      logger.log(`Inserted offer: ${offer.offerName} for casino ID ${casinoId} (version ${version})`);
     } catch (error: any) {
       errors++;
       logger.error(`Failed to store offer: ${offer.offerName}`, {
@@ -381,11 +340,11 @@ async function storeOffers(
     }
   }
 
-    return { stored, updated, errors };
+  return { stored, errors };
 }
 
 /**
- * Gets all existing offer names from the database
+ * Gets all existing offer names from the database (only from latest version)
  * Returns both a Set for case-insensitive lookup and the unique original names array
  */
 async function getExistingOfferNames(): Promise<{
@@ -396,7 +355,19 @@ async function getExistingOfferNames(): Promise<{
     throw new Error("Database connection not available");
   }
 
-  const existingOffers = await db.select({ offerName: casinoOffers.offerName }).from(casinoOffers);
+  // Get max version first
+  const maxVersionResult = await db
+    .select({ maxVersion: max(casinoOffers.version) })
+    .from(casinoOffers);
+  
+  const maxVersion = maxVersionResult[0]?.maxVersion ?? 0;
+
+  // Get offers only from latest version
+  const existingOffers = await db
+    .select({ offerName: casinoOffers.offerName })
+    .from(casinoOffers)
+    .where(eq(casinoOffers.version, maxVersion));
+  
   const allNames = existingOffers.map((o) => o.offerName.trim());
   
   // Deduplicate names (case-insensitive) while preserving original casing
@@ -677,7 +648,20 @@ export const discoverCasinoOffers = task({
       batchSize,
     });
 
-    metadata.set("status", "fetching-casinos").set("batchSize", batchSize);
+    // Get max version and calculate new version
+    const maxVersionResult = await db
+      .select({ maxVersion: max(casinoOffers.version) })
+      .from(casinoOffers);
+    
+    const maxVersion = maxVersionResult[0]?.maxVersion ?? -1;
+    const newVersion = maxVersion + 1;
+
+    logger.log(`Calculated new version: ${newVersion} (max existing: ${maxVersion})`, {
+      maxVersion,
+      newVersion,
+    });
+
+    metadata.set("status", "fetching-casinos").set("batchSize", batchSize).set("version", newVersion);
 
     // Get all casinos from database with state information
     const allCasinos = await db.select({
@@ -697,9 +681,9 @@ export const discoverCasinoOffers = task({
         batchesProcessed: 0,
         totalOffersFound: 0,
         offersStored: 0,
-        offersUpdated: 0,
         errors: 0,
         uniqueOffersAfterDedup: 0,
+        version: newVersion,
       };
     }
 
@@ -798,11 +782,7 @@ export const discoverCasinoOffers = task({
 
     logger.log(`Deduplicating ${allOffers.length} offers by offer name`);
 
-    if (!db) {
-      throw new Error("Database connection not available");
-    }
-
-    // Get existing offer names from database
+    // Get existing offer names from database (only from latest version)
     const existingOfferNames = await getExistingOfferNames();
     logger.log(`Retrieved existing offer names from database`, {
       uniqueExistingNames: existingOfferNames.originalNames.length,
@@ -945,14 +925,14 @@ export const discoverCasinoOffers = task({
     // Store deduplicated offers in database
     metadata.set("status", "storing").set("totalOffers", deduplicatedOffers.length);
 
-    logger.log(`Storing ${deduplicatedOffers.length} deduplicated offers in database`);
+    logger.log(`Storing ${deduplicatedOffers.length} deduplicated offers in database (version ${newVersion})`);
 
-    const storeResult = await storeOffers(deduplicatedOffers);
+    const storeResult = await storeOffers(deduplicatedOffers, newVersion);
 
     logger.log(`Stored offers`, {
       stored: storeResult.stored,
-      updated: storeResult.updated,
       errors: storeResult.errors,
+      version: newVersion,
     });
 
     const uniqueOffersAfterDedup = standardizedUniqueNames.size;
@@ -961,18 +941,18 @@ export const discoverCasinoOffers = task({
       .set("status", "completed")
       .set("totalOffers", allOffers.length)
       .set("stored", storeResult.stored)
-      .set("updated", storeResult.updated)
       .set("errors", storeResult.errors)
-      .set("uniqueOffersAfterDedup", uniqueOffersAfterDedup);
+      .set("uniqueOffersAfterDedup", uniqueOffersAfterDedup)
+      .set("version", newVersion);
 
     const summary = {
       totalCasinos: allCasinos.length,
       batchesProcessed: batches.length,
       totalOffersFound: allOffers.length,
       offersStored: storeResult.stored,
-      offersUpdated: storeResult.updated,
       errors: storeResult.errors,
       uniqueOffersAfterDedup,
+      version: newVersion,
       batchStats,
     };
 
