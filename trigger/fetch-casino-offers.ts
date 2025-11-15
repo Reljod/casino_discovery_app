@@ -18,6 +18,7 @@ interface CasinoOfferResult {
 interface CasinoBatch {
   id: number;
   name: string;
+  state: string;
 }
 
 // Zod schema for structured output validation of casino offers
@@ -26,7 +27,8 @@ const CasinoOfferSchema = z.object({
   offerType: z.string().describe("Type of offer (e.g., Deposit (Cashable), No Deposit Bonus, Free Spins, Lossback, Insurance, Cashback)"),
   expectedDeposit: z.number().nullable().optional().describe("Expected deposit amount in dollars (required if offer requires a deposit)"),
   expectedBonus: z.number().nullable().optional().describe("Expected bonus amount in dollars (required if offer provides a bonus amount)"),
-  casinoId: z.number().describe("The ID number from the casino map provided in the query (0, 1, 2, etc.)"),
+  casinoName: z.string().describe("The exact casino name from the casinos list provided in the query"),
+  state: z.string().describe("The state code (e.g., NJ, MI, PA, WV) for this casino"),
   sources: z.array(z.string()).optional().describe("Array of URLs from sources where this offer information was found"),
 });
 
@@ -37,11 +39,20 @@ const OfferDeduplicationSchema = z.object({
   nameMapping: z.record(z.string(), z.string()).describe("Map of original offer name to deduplicated/standardized offer name"),
 });
 
+// State code to full name mapping for Perplexity location filter
+const STATE_MAP: Record<string, { name: string; region: string }> = {
+  "NJ": { name: "New Jersey", region: "New Jersey" },
+  "MI": { name: "Michigan", region: "Michigan" },
+  "PA": { name: "Pennsylvania", region: "Pennsylvania" },
+  "WV": { name: "West Virginia", region: "West Virginia" },
+};
+
 /**
  * Fetches promotional offers for a batch of casinos using Perplexity AI
  */
 async function fetchOffersForCasinoBatch(
-  casinoBatch: CasinoBatch[]
+  casinoBatch: CasinoBatch[],
+  state: string
 ): Promise<CasinoOfferResult[]> {
   // Map PERPLEXITY_API_KEY to PPLX_API_KEY if needed for compatibility
   if (!process.env.PPLX_API_KEY && process.env.PERPLEXITY_API_KEY) {
@@ -51,25 +62,34 @@ async function fetchOffersForCasinoBatch(
     throw new Error("PPLX_API_KEY or PERPLEXITY_API_KEY environment variable is not set");
   }
 
-  // Initialize ChatPerplexity with sonar model
+  // Initialize ChatPerplexity with sonar-pro model for deeper research
   const chat = new ChatPerplexity({
-    model: "sonar",
-    temperature: 0.2,
-    maxTokens: 4000,
+    model: "sonar-pro",
+    temperature: 0.1,
+    maxTokens: 16000,
   });
 
-  // Create casino map with IDs for the query
-  const casinoMap = casinoBatch.map((c, index) => `${index}: ${c.name}`).join(", ");
-  const casinoNames = casinoBatch.map((c) => c.name).join(", ");
+  // Create JSON format with casino name and state
+  const casinosJson = JSON.stringify(
+    casinoBatch.map((c) => ({
+      name: c.name,
+      state: c.state,
+    })),
+    null,
+    2
+  );
+
+  const stateInfo = STATE_MAP[state] || { name: state, region: state };
 
   // Construct search query for promotional offers
-  const query = `Find current QUANTIFIABLE promotional offers and bonuses for the following casinos:
+  const query = `Find current QUANTIFIABLE promotional offers and bonuses for the following casinos in ${stateInfo.name} (${state}):
 
-CASINO MAP (use the ID number in your response):
-${casinoMap}
+CASINOS (JSON format):
+${casinosJson}
 
-Casino names: ${casinoNames}
-
+    CRITICAL: Only find promotional offers for casinos that are licensed and operational in ${stateInfo.name} (${state}). 
+    Do NOT include offers from casinos in other states. Only return offers for casinos listed above.
+    
     IMPORTANT: Only include offers that have specific, quantifiable values such as:
     - Specific dollar amounts (e.g., "$100 bonus", "$50 deposit match")
     - Specific percentages (e.g., "200% match bonus", "100% deposit bonus")
@@ -98,15 +118,17 @@ Casino names: ${casinoNames}
     - Offer type (e.g., "Deposit (Cashable)", "No Deposit Bonus", "Free Spins", "Lossback", "Insurance", etc.)
     - Expected deposit amount (if applicable, in dollars - REQUIRED if offer requires a deposit)
     - Expected bonus amount (if applicable, in dollars - REQUIRED if offer provides a bonus amount)
-    - Casino ID (MUST be one of the ID numbers from the casino map above: 0, 1, 2, etc. - use the ID that corresponds to the casino offering this promotion)
+    - Casino name (MUST match exactly one of the casino names from the JSON above)
+    - State (MUST be "${state}" - the state code for all casinos in this query)
     - Source URLs (array of URLs where this offer information was found - prioritize official casino websites and reputable review sites)
     
-    IMPORTANT: Only return offers for casinos that are in the casino map above. Use the casino ID number, not the casino name.
+    IMPORTANT: Only return offers for casinos that are in the JSON list above. Use the exact casino name from the JSON, not variations.
     
     Only include offers that are currently active and available AND have quantifiable values.`;
 
-  logger.log(`Fetching offers for batch of ${casinoBatch.length} casinos`, {
+  logger.log(`Fetching offers for batch of ${casinoBatch.length} casinos in ${state}`, {
     casinoCount: casinoBatch.length,
+    state,
     casinoNames: casinoBatch.map((c) => c.name),
   });
 
@@ -117,18 +139,31 @@ Casino names: ${casinoNames}
       includeRaw: true,
     });
 
-    // Invoke the model with system and user messages
-    const structuredResponse = await chatWithStructure.invoke([
-      {
-        role: "system",
-        content:
-          "You are a research assistant that extracts structured data about QUANTIFIABLE casino promotional offers from web search results. Only include offers with specific amounts, percentages, or quantifiable types (like lossback/insurance). Always prioritize official casino websites and reputable sources. Reject any offers that don't have specific numeric values or quantifiable characteristics.",
+    // Prepare web search options with user location filter for state-specific results
+    const webSearchOptions = {
+      user_location: {
+        country: "US",
+        region: stateInfo.region,
       },
+    };
+
+    // Invoke the model with system and user messages, including web_search_options
+    const structuredResponse = await chatWithStructure.invoke(
+      [
+        {
+          role: "system",
+          content:
+            "You are a research assistant that extracts structured data about QUANTIFIABLE casino promotional offers from web search results. Only include offers with specific amounts, percentages, or quantifiable types (like lossback/insurance). Always prioritize official casino websites and reputable sources. Reject any offers that don't have specific numeric values or quantifiable characteristics. Only return offers for casinos in the specified state.",
+        },
+        {
+          role: "user",
+          content: query,
+        },
+      ],
       {
-        role: "user",
-        content: query,
-      },
-    ]);
+        web_search_options: webSearchOptions,
+      } as any
+    );
 
     // Extract parsed results from structured output
     const parsedResults = structuredResponse.parsed || structuredResponse;
@@ -166,12 +201,6 @@ Casino names: ${casinoNames}
       throw new Error(errorMessage);
     }
 
-    // Create a map from index to casino ID for lookup
-    const indexToCasinoIdMap = new Map<number, number>();
-    casinoBatch.forEach((casino, index) => {
-      indexToCasinoIdMap.set(index, casino.id);
-    });
-
     // Validate and process results
     const offerResults: CasinoOfferResult[] = parsedResults
       .map((item: any) => {
@@ -191,11 +220,21 @@ Casino names: ${casinoNames}
           return arr.indexOf(url) === idx; // Remove duplicates
         });
 
-        // Map casinoId from response (index) to actual casino ID
-        const responseCasinoId = typeof item.casinoId === "number" ? item.casinoId : null;
-        const actualCasinoId = responseCasinoId !== null && indexToCasinoIdMap.has(responseCasinoId)
-          ? indexToCasinoIdMap.get(responseCasinoId)!
-          : null;
+        // Map casinoName from response to actual casino ID
+        const responseCasinoName = item.casinoName || "";
+        const responseState = item.state || state;
+        
+        // Find matching casino by name (case-insensitive) and state
+        let actualCasinoId: number | null = null;
+        for (const casino of casinoBatch) {
+          if (
+            casino.name.toLowerCase() === responseCasinoName.toLowerCase() &&
+            casino.state === responseState
+          ) {
+            actualCasinoId = casino.id;
+            break;
+          }
+        }
 
         return {
           offerName: item.offerName || "",
@@ -508,19 +547,21 @@ export const fetchCasinoOffersForBatch = task({
     minTimeoutInMs: 1000,
     maxTimeoutInMs: 30000,
   },
-  run: async (payload: { casinos: CasinoBatch[] }) => {
-    const { casinos: casinoBatch } = payload;
+  run: async (payload: { casinos: CasinoBatch[]; state: string }) => {
+    const { casinos: casinoBatch, state } = payload;
 
-    logger.log(`Starting offer fetch for batch of ${casinoBatch.length} casinos`, {
+    logger.log(`Starting offer fetch for batch of ${casinoBatch.length} casinos in ${state}`, {
       casinoCount: casinoBatch.length,
+      state,
     });
 
     metadata
       .set("status", "fetching")
-      .set("casinoCount", casinoBatch.length);
+      .set("casinoCount", casinoBatch.length)
+      .set("state", state);
 
     try {
-      const offers = await fetchOffersForCasinoBatch(casinoBatch);
+      const offers = await fetchOffersForCasinoBatch(casinoBatch, state);
 
       metadata
         .set("status", "completed")
@@ -598,7 +639,7 @@ export const deduplicateCasinoOffers = task({
 
 /**
  * Main task: Discovers promotional offers for all casinos
- * Processes casinos in batches of 100, then deduplicates offers by name
+ * Groups casinos by state and processes in batches of 20 per state for deeper research
  */
 export const discoverCasinoOffers = task({
   id: "discover-casino-offers",
@@ -609,7 +650,7 @@ export const discoverCasinoOffers = task({
     maxTimeoutInMs: 30000,
   },
   run: async (payload: { batchSize?: number } = {}) => {
-    const batchSize = payload.batchSize || 100;
+    const batchSize = payload.batchSize || 20;
 
     if (!db) {
       throw new Error("Database connection not available");
@@ -621,10 +662,11 @@ export const discoverCasinoOffers = task({
 
     metadata.set("status", "fetching-casinos").set("batchSize", batchSize);
 
-    // Get all casinos from database
+    // Get all casinos from database with state information
     const allCasinos = await db.select({
       id: casinos.id,
       name: casinos.name,
+      state: casinos.state,
     }).from(casinos);
 
     logger.log(`Found ${allCasinos.length} casinos to process`, {
@@ -644,15 +686,40 @@ export const discoverCasinoOffers = task({
       };
     }
 
-    // Split casinos into batches
-    const batches: CasinoBatch[][] = [];
-    for (let i = 0; i < allCasinos.length; i += batchSize) {
-      batches.push(allCasinos.slice(i, i + batchSize));
+    // Group casinos by state
+    const casinosByState = new Map<string, CasinoBatch[]>();
+    for (const casino of allCasinos) {
+      const state = casino.state || "UNKNOWN";
+      if (!casinosByState.has(state)) {
+        casinosByState.set(state, []);
+      }
+      casinosByState.get(state)!.push({
+        id: casino.id,
+        name: casino.name,
+        state: casino.state!,
+      });
     }
 
-    logger.log(`Split into ${batches.length} batches`, {
+    logger.log(`Grouped casinos into ${casinosByState.size} states`, {
+      stateCount: casinosByState.size,
+      states: Array.from(casinosByState.keys()),
+    });
+
+    // Create batches grouped by state (batches of batchSize per state)
+    const batches: Array<{ casinos: CasinoBatch[]; state: string }> = [];
+    for (const [state, stateCasinos] of casinosByState.entries()) {
+      for (let i = 0; i < stateCasinos.length; i += batchSize) {
+        batches.push({
+          casinos: stateCasinos.slice(i, i + batchSize),
+          state,
+        });
+      }
+    }
+
+    logger.log(`Split into ${batches.length} batches (${batchSize} casinos per batch, grouped by state)`, {
       batchCount: batches.length,
       batchSize,
+      statesProcessed: casinosByState.size,
     });
 
     metadata.set("status", "processing-batches").set("batchCount", batches.length);
@@ -660,7 +727,7 @@ export const discoverCasinoOffers = task({
     // Process all batches using batchTriggerAndWait
     const batchResults = await fetchCasinoOffersForBatch.batchTriggerAndWait(
       batches.map((batch) => ({
-        payload: { casinos: batch },
+        payload: { casinos: batch.casinos, state: batch.state },
       }))
     );
 
