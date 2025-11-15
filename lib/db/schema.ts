@@ -30,10 +30,29 @@ export const casinosRelations = relations(casinos, ({ many }) => ({
   offers: many(casinoOffers),
 }));
 
-export const casinoOffersRelations = relations(casinoOffers, ({ one }) => ({
+export const casinoOffersRelations = relations(casinoOffers, ({ one, many }) => ({
   casino: one(casinos, {
     fields: [casinoOffers.casinoId],
     references: [casinos.id],
+  }),
+  rankings: many(casinoOffersRanking),
+}));
+
+export const casinoOffersRanking = pgTable("casino_offers_ranking", {
+  id: serial("id").primaryKey(),
+  casinoOfferId: integer("casino_offer_id").notNull().references(() => casinoOffers.id),
+  state: text("state").notNull(),
+  rank: integer("rank").notNull(),
+  reasoning: text("reasoning"),
+  version: integer("version").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const casinoOffersRankingRelations = relations(casinoOffersRanking, ({ one }) => ({
+  casinoOffer: one(casinoOffers, {
+    fields: [casinoOffersRanking.casinoOfferId],
+    references: [casinoOffers.id],
   }),
 }));
 
