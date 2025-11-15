@@ -9,6 +9,8 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@langchain/community": "^1.0.3",
+    "@langchain/core": "^1.0.5",
     "@perplexity-ai/perplexity_ai": "^0.16.0",
     "@supabase/supabase-js": "^2.81.1",
     "@trigger.dev/sdk": "^4.1.0",
@@ -19,6 +21,8 @@
     "clsx": "^2.1.1",
     "drizzle-kit": "^0.31.7",
     "drizzle-orm": "^0.44.7",
+    "langchain": "^1.0.4",
+    "langsmith": "^0.3.79",
     "lucide-react": "^0.553.0",
     "next": "^16.0.3",
     "postgres": "^3.4.7",
@@ -26,7 +30,8 @@
     "react-dom": "^19.2.0",
     "recharts": "^3.4.1",
     "tailwind-merge": "^3.4.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@trigger.dev/build": "^4.1.0",

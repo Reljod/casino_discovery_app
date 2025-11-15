@@ -1,5 +1,6 @@
-import { task, logger, metadata } from "@trigger.dev/sdk/v3";
-import Perplexity from "@perplexity-ai/perplexity_ai";
+import { task, logger, metadata } from "@trigger.dev/sdk";
+import { ChatPerplexity } from "@langchain/community/chat_models/perplexity";
+import { z } from "zod";
 import { db } from "../lib/db";
 import { casinos } from "../lib/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -11,20 +12,41 @@ interface CasinoResult {
   sourceUrls?: string[];
 }
 
+// Zod schema for structured output validation
+const CasinoSchema = z.object({
+  name: z.string().describe("Full legal name of the casino"),
+  type: z.string().describe("Type of casino (e.g., Commercial Casino, Racino, Tribal Casino, Online Casino)"),
+  state: z.string().describe("State code (e.g., NJ, MI, PA, WV)"),
+  sourceUrls: z.array(z.string()).optional().describe("Array of URLs from official sources where this casino information was found"),
+});
+
+const CasinoListSchema = z.array(CasinoSchema);
+
 /**
- * Searches for casinos in a specific state using Perplexity AI
+ * Searches for casinos in a specific state using Perplexity AI via Langchain
  * Prioritizes official sources (state gaming commissions, regulatory databases)
+ * LangSmith tracing is automatically enabled when LANGSMITH_API_KEY and LANGSMITH_TRACING=true are set
  */
 async function searchCasinosForState(
   state: string,
   stateFullName: string
 ): Promise<CasinoResult[]> {
-  if (!process.env.PERPLEXITY_API_KEY) {
-    throw new Error("PERPLEXITY_API_KEY environment variable is not set");
+  // Langchain ChatPerplexity automatically reads PPLX_API_KEY from environment
+  // Map PERPLEXITY_API_KEY to PPLX_API_KEY if needed for compatibility
+  if (!process.env.PPLX_API_KEY && process.env.PERPLEXITY_API_KEY) {
+    process.env.PPLX_API_KEY = process.env.PERPLEXITY_API_KEY;
+  }
+  if (!process.env.PPLX_API_KEY) {
+    throw new Error("PPLX_API_KEY or PERPLEXITY_API_KEY environment variable is not set");
   }
 
-  // Perplexity client automatically reads PERPLEXITY_API_KEY from environment
-  const client = new Perplexity();
+  // Initialize ChatPerplexity with sonar model
+  // API key is automatically read from PPLX_API_KEY environment variable
+  const chat = new ChatPerplexity({
+    model: "sonar",
+    temperature: 0.2, // Lower temperature for more consistent, factual responses
+    maxTokens: 4000,
+  });
 
   // Construct search query prioritizing official sources
   const query = `Find ALL licensed and operational casinos in ${stateFullName} (${state}), including BOTH physical casinos AND online casinos.
@@ -50,113 +72,59 @@ async function searchCasinosForState(
   logger.log(`Searching for casinos in ${stateFullName}`, { state, query });
 
   try {
-    const completion = await client.chat.completions.create({
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are a research assistant that extracts structured data from web search results. Always prioritize official government and regulatory sources.",
-        },
-        {
-          role: "user",
-          content: query,
-        },
-      ],
-      model: "sonar",
-      temperature: 0.2, // Lower temperature for more consistent, factual responses
-      max_tokens: 4000,
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "casino_list",
-          strict: true,
-          schema: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                name: {
-                  type: "string",
-                  description: "Full legal name of the casino",
-                },
-                type: {
-                  type: "string",
-                  description:
-                    "Type of casino (e.g., Commercial Casino, Racino, Tribal Casino, Online Casino)",
-                },
-                state: {
-                  type: "string",
-                  description: "State code (e.g., NJ, MI, PA, WV)",
-                },
-                sourceUrls: {
-                  type: "array",
-                  items: {
-                    type: "string",
-                  },
-                  description:
-                    "Array of URLs from official sources where this casino information was found (regulatory websites, licensing authorities, etc.). Include all sources that mention this casino.",
-                },
-              },
-              required: ["name", "type", "state"],
-              additionalProperties: false,
-            },
-          },
-        },
-      },
+    // Use structured output with Zod schema, including raw response for metadata
+    const chatWithStructure = chat.withStructuredOutput(CasinoListSchema, {
+      method: "jsonSchema",
+      includeRaw: true,
     });
 
-    const messageContent = completion.choices[0]?.message?.content || "";
-    
-    // Handle content which can be string or array of chunks
-    // For structured outputs, content should be a string
-    const content =
-      typeof messageContent === "string"
-        ? messageContent
-        : Array.isArray(messageContent)
-        ? messageContent
-            .map((chunk) => {
-              if (typeof chunk === "string") return chunk;
-              // Handle different chunk types - for structured outputs we expect text chunks
-              if ("text" in chunk) return chunk.text;
-              return "";
-            })
-            .join("")
-        : "";
+    // Invoke the model with system and user messages
+    const structuredResponse = await chatWithStructure.invoke([
+      {
+        role: "system",
+        content:
+          "You are a research assistant that extracts structured data from web search results. Always prioritize official government and regulatory sources.",
+      },
+      {
+        role: "user",
+        content: query,
+      },
+    ]);
 
-    // Extract citations/search results from Perplexity response for source URLs
-    const citations = completion.citations || [];
-    const searchResults = completion.search_results || [];
+    // Extract parsed results from structured output
+    const parsedResults = structuredResponse.parsed || structuredResponse;
+
+    // Extract citations/search results from raw response metadata
+    const rawResponse = structuredResponse.raw || structuredResponse;
+    const rawResponseAny = rawResponse as any;
+    const searchResults = rawResponseAny?.response_metadata?.search_results || 
+                         rawResponseAny?.additional_kwargs?.search_results || [];
+    const citations = rawResponseAny?.response_metadata?.citations || 
+                     rawResponseAny?.additional_kwargs?.citations || [];
     
     // Create a map of potential source URLs (prioritize official sources)
     const sourceUrls: string[] = [
-      ...citations,
-      ...searchResults.map((result: any) => result.url || result),
+      ...(Array.isArray(citations) ? citations : []),
+      ...(Array.isArray(searchResults) 
+        ? searchResults.map((result: any) => {
+            if (typeof result === "string") return result;
+            return result.url || result;
+          })
+        : []),
     ].filter((url): url is string => typeof url === "string" && url.startsWith("http"));
 
     logger.log(`Received response for ${state}`, {
-      contentLength: content.length,
-      usage: completion.usage,
+      casinosCount: parsedResults.length,
       citationsCount: citations.length,
       searchResultsCount: searchResults.length,
       sourceUrlsCount: sourceUrls.length,
     });
 
-    // Parse the structured JSON response
-    let parsedResults: any[];
-    try {
-      parsedResults = JSON.parse(content);
-    } catch (parseError) {
-      logger.error(`Failed to parse structured output for ${state}`, {
-        content: content.substring(0, 500),
-        error: parseError,
-      });
-      return [];
-    }
-
-    // Ensure parsedResults is an array
+    // Ensure parsedResults is an array - throw error if not (Trigger.dev will retry)
     if (!Array.isArray(parsedResults)) {
-      logger.warn(`Expected array but got ${typeof parsedResults} for ${state}`);
-      return [];
+      const errorMessage = `Structured output failed: expected array but got ${typeof parsedResults} for ${state}`;
+      logger.error(errorMessage, { parsedResults, state });
+      throw new Error(errorMessage);
     }
 
     // Validate and filter results, collecting all source URLs
@@ -261,8 +229,59 @@ async function upsertCasino(casino: CasinoResult): Promise<void> {
 }
 
 /**
+ * State-specific task: Discovers casinos for a single state
+ * Uses Langchain + Perplexity AI (sonar model) to search official state gaming commission sources
+ * LangSmith tracing is automatically enabled when LANGSMITH_API_KEY and LANGSMITH_TRACING=true are set
+ */
+export const discoverCasinosForState = task({
+  id: "discover-casinos-for-state",
+  retry: {
+    maxAttempts: 3,
+    factor: 2,
+    minTimeoutInMs: 1000,
+    maxTimeoutInMs: 30000,
+  },
+  run: async (payload: { code: string; name: string }) => {
+    const { code, name } = payload;
+
+    logger.log(`Starting casino discovery for state: ${name} (${code})`, {
+      state: code,
+      stateName: name,
+    });
+
+    metadata
+      .set("status", "searching")
+      .set("state", code)
+      .set("stateName", name);
+
+    try {
+      const casinos = await searchCasinosForState(code, name);
+
+      metadata
+        .set("status", "completed")
+        .set("casinosFound", casinos.length);
+
+      logger.log(`Completed casino discovery for ${code}`, {
+        state: code,
+        count: casinos.length,
+      });
+
+      return casinos;
+    } catch (error: any) {
+      metadata.set("status", "failed").set("error", error.message);
+      logger.error(`Failed to discover casinos for ${code}`, {
+        state: code,
+        error: error.message,
+      });
+      throw error;
+    }
+  },
+});
+
+/**
  * Main task: Discovers all licensed/operational casinos in NJ, MI, PA, and WV
- * Uses Perplexity AI to search official state gaming commission sources
+ * Uses Langchain + Perplexity AI (sonar model) to search official state gaming commission sources
+ * LangSmith tracing is automatically enabled when LANGSMITH_API_KEY and LANGSMITH_TRACING=true are set
  */
 export const discoverCasinos = task({
   id: "discover-casinos",
@@ -284,48 +303,62 @@ export const discoverCasinos = task({
       states: targetStates.map((s) => s.code),
     });
 
-    metadata.set("status", "searching").set("totalStates", targetStates.length);
+    metadata.set("status", "triggering").set("totalStates", targetStates.length);
 
+    // Trigger all state tasks simultaneously using batchTriggerAndWait
+    const batchResults = await discoverCasinosForState.batchTriggerAndWait(
+      targetStates.map((state) => ({
+        payload: { code: state.code, name: state.name },
+      }))
+    );
+
+    console.log("Batch results:", batchResults);
+    metadata.set("batchResults", JSON.stringify(batchResults));
+
+    logger.log("All state tasks completed", {
+      totalTasks: batchResults.runs.length,
+    });
+
+    metadata.set("status", "collecting").set("tasksCompleted", batchResults.runs.length);
+
+    // Collect results from all state tasks
+    // Note: runs are returned in the same order as the input array
     const allCasinos: CasinoResult[] = [];
     const results: Record<
       string,
       { success: boolean; count: number; error?: string }
     > = {};
 
-    // Process each state
-    for (let i = 0; i < targetStates.length; i++) {
+    for (let i = 0; i < batchResults.runs.length; i++) {
+      const run = batchResults.runs[i];
       const stateInfo = targetStates[i];
       const stateCode = stateInfo.code;
-      const stateName = stateInfo.name;
 
-      metadata
-        .set("status", `searching_${stateCode}`)
-        .set("currentState", stateCode)
-        .set("progress", ((i + 1) / targetStates.length) * 100);
-
-      logger.log(`Processing state: ${stateName} (${stateCode})`, {
-        state: stateCode,
-        progress: `${i + 1}/${targetStates.length}`,
-      });
-
-      try {
-        const stateCasinos = await searchCasinosForState(stateCode, stateName);
+      if (run.ok) {
+        // Task succeeded - collect casinos
+        const stateCasinos = run.output;
         allCasinos.push(...stateCasinos);
         results[stateCode] = { success: true, count: stateCasinos.length };
 
-        logger.log(`Found ${stateCasinos.length} casinos in ${stateCode}`, {
+        logger.log(`Successfully found ${stateCasinos.length} casinos in ${stateCode}`, {
           state: stateCode,
           count: stateCasinos.length,
         });
-      } catch (error: any) {
-        logger.error(`Failed to search casinos in ${stateCode}`, {
+      } else {
+        // Task failed - log error but continue
+        const errorMessage = run.error instanceof Error 
+          ? run.error.message 
+          : typeof run.error === "string" 
+          ? run.error 
+          : JSON.stringify(run.error) || "Unknown error";
+        logger.error(`Failed to discover casinos in ${stateCode}`, {
           state: stateCode,
-          error: error.message,
+          error: errorMessage,
         });
         results[stateCode] = {
           success: false,
           count: 0,
-          error: error.message,
+          error: errorMessage,
         };
       }
     }
