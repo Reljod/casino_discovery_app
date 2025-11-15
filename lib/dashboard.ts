@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { casinos, casinoOffers } from "./db/schema";
-import { eq, and, max, sql, count } from "drizzle-orm";
+import { eq, and, max, sql, count, lt, desc } from "drizzle-orm";
 
 export interface DashboardStats {
   version: number;
@@ -212,5 +212,118 @@ export async function getStateLevelStats(
     casinoCount: casinoMap.get(state) ?? 0,
     offerCount: offerMap.get(state) ?? 0,
   }));
+}
+
+export interface RecentCasino {
+  id: number;
+  name: string;
+  state: string;
+  createdAt: Date | null;
+}
+
+export interface RecentCasinoOffer {
+  id: number;
+  offerName: string;
+  casinoId: number;
+  casinoName: string;
+  createdAt: Date | null;
+}
+
+/**
+ * Gets recent casinos ordered by created_at DESC with cursor-based pagination
+ */
+export async function getRecentCasinos(
+  limit: number = 20,
+  cursor?: string
+): Promise<{ items: RecentCasino[]; nextCursor: string | null }> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  const query = db
+    .select({
+      id: casinos.id,
+      name: casinos.name,
+      state: casinos.state,
+      createdAt: casinos.createdAt,
+    })
+    .from(casinos);
+
+  let results;
+  if (cursor) {
+    const cursorDate = new Date(cursor);
+    results = await query
+      .where(lt(casinos.createdAt, cursorDate))
+      .orderBy(desc(casinos.createdAt))
+      .limit(limit + 1);
+  } else {
+    results = await query
+      .orderBy(desc(casinos.createdAt))
+      .limit(limit + 1);
+  }
+
+  const hasMore = results.length > limit;
+  const items = hasMore ? results.slice(0, limit) : results;
+
+  const lastItem = items.length > 0 ? items[items.length - 1] : null;
+  const nextCursor =
+    hasMore && lastItem && lastItem.createdAt
+      ? lastItem.createdAt.toISOString()
+      : null;
+
+  return {
+    items,
+    nextCursor,
+  };
+}
+
+/**
+ * Gets recent casino offers ordered by created_at DESC with cursor-based pagination
+ */
+export async function getRecentCasinoOffers(
+  limit: number = 20,
+  cursor?: string
+): Promise<{ items: RecentCasinoOffer[]; nextCursor: string | null }> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  const query = db
+    .select({
+      id: casinoOffers.id,
+      offerName: casinoOffers.offerName,
+      casinoId: casinoOffers.casinoId,
+      casinoName: casinos.name,
+      createdAt: casinoOffers.createdAt,
+    })
+    .from(casinoOffers)
+    .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id));
+
+  let results;
+  if (cursor) {
+    const cursorDate = new Date(cursor);
+    results = await query
+      .where(lt(casinoOffers.createdAt, cursorDate))
+      .orderBy(desc(casinoOffers.createdAt))
+      .limit(limit + 1);
+  } else {
+    results = await query
+      .orderBy(desc(casinoOffers.createdAt))
+      .limit(limit + 1);
+  }
+
+  const hasMore = results.length > limit;
+  const items = hasMore ? results.slice(0, limit) : results;
+
+  const lastItem = items.length > 0 ? items[items.length - 1] : null;
+  const nextCursor =
+    hasMore && lastItem && lastItem.createdAt
+      ? lastItem.createdAt.toISOString()
+      : null;
+
+  return {
+    items,
+    nextCursor,
+  };
 }
 

@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { DataTable } from "@/components/widgets/data-table";
-import { PieChartWidget } from "@/components/widgets/pie-chart";
+import { RecentActivitiesWidget } from "@/components/widgets/recent-activities";
 import { USMapWidget } from "@/components/widgets/us-map";
 import { BarChartWidget } from "@/components/widgets/bar-chart";
 import { StatsWidget } from "@/components/widgets/stats";
@@ -134,7 +134,10 @@ export default function DashboardPage() {
         <div className="lg:col-span-2">
           <USMapWidget />
         </div>
-        <PieChartWidget />
+        <div className="space-y-6">
+          <RecentActivitiesWidget type="casinos" />
+          <RecentActivitiesWidget type="offers" />
+        </div>
 
         <div className="lg:col-span-2">
           <BarChartWidget />
