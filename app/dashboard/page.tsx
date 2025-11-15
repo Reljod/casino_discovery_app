@@ -6,6 +6,7 @@ import { RecentActivitiesWidget } from "@/components/widgets/recent-activities";
 import { USMapWidget } from "@/components/widgets/us-map";
 import { BarChartWidget } from "@/components/widgets/bar-chart";
 import { StatsWidget } from "@/components/widgets/stats";
+import { TopOffersWidget } from "@/components/widgets/top-offers";
 
 interface DashboardResponse {
   version: number;
@@ -135,6 +136,7 @@ export default function DashboardPage() {
           <USMapWidget />
         </div>
         <div className="space-y-6">
+          <TopOffersWidget />
           <RecentActivitiesWidget type="casinos" />
           <RecentActivitiesWidget type="offers" />
         </div>

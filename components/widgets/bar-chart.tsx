@@ -75,6 +75,7 @@ interface Casino {
   state: string;
   version: number;
   createdAt: string | null;
+  hasGoodOffer?: boolean;
 }
 
 interface CasinoOffer {
@@ -86,6 +87,7 @@ interface CasinoOffer {
   version: number;
   createdAt: string | null;
   casinoName: string;
+  isGoodOffer?: boolean;
 }
 
 interface DataResponse {
@@ -354,16 +356,24 @@ function CasinosTable() {
                   const isNewVersion = latestVersion !== null && row.original.version === latestVersion && !isOldVersion;
                   // Only show green if it's the latest version AND created recently (not version 0)
                   const isNew = isNewVersion && row.original.version > 0 && isNewItem(row.original.createdAt);
+                  const hasGoodOffer = row.original.hasGoodOffer ?? false;
                   
                   return (
                     <tr
                       key={row.id}
-                      className={`border-b hover:bg-muted/50 ${
+                      className={`border-b hover:bg-muted/50 relative ${
                         isNew ? "bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500" : ""
                       } ${
                         isOldVersion || row.original.version === 0 ? "bg-gray-100 dark:bg-gray-900/30 text-muted-foreground opacity-60" : ""
+                      } ${
+                        hasGoodOffer ? "border-2 border-green-700 dark:border-green-600" : ""
                       }`}
                     >
+                      {hasGoodOffer && (
+                        <span className="absolute top-0 right-0 bg-green-700 dark:bg-green-600 text-white text-[10px] px-2 py-0.5 rounded-bl-md rounded-tr-md font-medium">
+                          Good offer
+                        </span>
+                      )}
                       {row.getVisibleCells().map((cell) => (
                         <td key={cell.id} className="p-3 text-xs">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -700,16 +710,24 @@ function OffersTable() {
                   const isNewVersion = latestVersion !== null && row.original.version === latestVersion && !isOldVersion;
                   // Only show green if it's the latest version AND created recently (not version 0)
                   const isNew = isNewVersion && row.original.version > 0 && isNewItem(row.original.createdAt);
+                  const isGoodOffer = row.original.isGoodOffer ?? false;
                   
                   return (
                     <tr
                       key={row.id}
-                      className={`border-b hover:bg-muted/50 ${
+                      className={`border-b hover:bg-muted/50 relative ${
                         isNew ? "bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500" : ""
                       } ${
                         isOldVersion || row.original.version === 0 ? "bg-gray-100 dark:bg-gray-900/30 text-muted-foreground opacity-60" : ""
+                      } ${
+                        isGoodOffer ? "border-2 border-green-700 dark:border-green-600" : ""
                       }`}
                     >
+                      {isGoodOffer && (
+                        <span className="absolute top-0 right-0 bg-green-700 dark:bg-green-600 text-white text-[10px] px-2 py-0.5 rounded-bl-md rounded-tr-md font-medium">
+                          Good offer
+                        </span>
+                      )}
                       {row.getVisibleCells().map((cell) => (
                         <td key={cell.id} className="p-3 text-xs">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}

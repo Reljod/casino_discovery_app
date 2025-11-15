@@ -4,8 +4,8 @@ import {
   getPreviousVersion,
 } from "@/lib/dashboard";
 import { db } from "@/lib/db";
-import { casinos, casinoOffers } from "@/lib/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { casinos, casinoOffers, casinoOffersRanking } from "@/lib/db/schema";
+import { eq, asc, and, max, inArray } from "drizzle-orm";
 
 export async function GET(request: NextRequest) {
   try {
@@ -41,6 +41,75 @@ export async function GET(request: NextRequest) {
 
     const latestVersion = await getLatestVersion();
     const previousVersion = await getPreviousVersion();
+
+    // Get latest ranking version and create a set of casino IDs that have rank=1 offers
+    const maxRankingVersionResult = await db
+      .select({ maxVersion: max(casinoOffersRanking.version) })
+      .from(casinoOffersRanking);
+    const latestRankingVersion = maxRankingVersionResult[0]?.maxVersion ?? 0;
+
+    // Get all casino IDs that have rank=1 offers (for any state)
+    const topRankedCasinoOffers = latestRankingVersion > 0
+      ? await db
+          .select({
+            casinoOfferId: casinoOffersRanking.casinoOfferId,
+            state: casinoOffersRanking.state,
+          })
+          .from(casinoOffersRanking)
+          .where(
+            and(
+              eq(casinoOffersRanking.version, latestRankingVersion),
+              eq(casinoOffersRanking.rank, 1)
+            )
+          )
+      : [];
+
+    // Get casino IDs for top-ranked offers
+    const topRankedOfferIds = Array.from(new Set(topRankedCasinoOffers.map((r) => r.casinoOfferId)));
+    const topRankedCasinoIds = topRankedOfferIds.length > 0
+      ? await db
+          .select({
+            casinoId: casinoOffers.casinoId,
+          })
+          .from(casinoOffers)
+          .where(inArray(casinoOffers.id, topRankedOfferIds))
+      : [];
+
+    const casinosWithGoodOffers = new Set(topRankedCasinoIds.map((c) => c.casinoId));
+
+    // Create a map of offer ID -> isTopRanked for offers
+    const offerRankMap = new Map<number, boolean>();
+    if (latestRankingVersion > 0) {
+      const offerRankings = await db
+        .select({
+          casinoOfferId: casinoOffersRanking.casinoOfferId,
+          rank: casinoOffersRanking.rank,
+          state: casinoOffersRanking.state,
+        })
+        .from(casinoOffersRanking)
+        .where(eq(casinoOffersRanking.version, latestRankingVersion));
+
+      // Get casino state for each offer to match rankings correctly
+      const offersWithState = await db
+        .select({
+          id: casinoOffers.id,
+          casinoId: casinoOffers.casinoId,
+          casinoState: casinos.state,
+        })
+        .from(casinoOffers)
+        .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id));
+
+      const offerStateMap = new Map(
+        offersWithState.map((o) => [o.id, o.casinoState])
+      );
+
+      for (const ranking of offerRankings) {
+        const offerState = offerStateMap.get(ranking.casinoOfferId);
+        if (offerState && ranking.state === offerState && ranking.rank === 1) {
+          offerRankMap.set(ranking.casinoOfferId, true);
+        }
+      }
+    }
 
     if (type === "casinos") {
       // Fetch all version 0 (previous version) casinos first
@@ -113,6 +182,7 @@ export async function GET(request: NextRequest) {
           state: item.state,
           version: item.version,
           createdAt: item.createdAt?.toISOString() || null,
+          hasGoodOffer: casinosWithGoodOffers.has(item.id),
         })),
         nextCursor,
       });
@@ -209,6 +279,7 @@ export async function GET(request: NextRequest) {
           version: item.version,
           createdAt: item.createdAt?.toISOString() || null,
           casinoName: item.casinoName,
+          isGoodOffer: offerRankMap.get(item.id) ?? false,
         })),
         nextCursor,
       });
