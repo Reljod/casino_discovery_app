@@ -11,6 +11,7 @@
   "dependencies": {
     "@langchain/community": "^1.0.3",
     "@langchain/core": "^1.0.5",
+    "@langchain/openai": "^1.1.1",
     "@perplexity-ai/perplexity_ai": "^0.16.0",
     "@supabase/supabase-js": "^2.81.1",
     "@trigger.dev/sdk": "^4.1.0",

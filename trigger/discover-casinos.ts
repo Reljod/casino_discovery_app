@@ -1,5 +1,6 @@
 import { task, logger, metadata } from "@trigger.dev/sdk";
 import { ChatPerplexity } from "@langchain/community/chat_models/perplexity";
+import { ChatOpenAI } from "@langchain/openai";
 import { z } from "zod";
 import { db } from "../lib/db";
 import { casinos } from "../lib/db/schema";
@@ -21,6 +22,11 @@ const CasinoSchema = z.object({
 });
 
 const CasinoListSchema = z.array(CasinoSchema);
+
+// Zod schema for name deduplication mapping
+const NameDeduplicationSchema = z.object({
+  nameMapping: z.record(z.string(), z.string()).describe("Map of original casino name to deduplicated/standardized name"),
+});
 
 /**
  * Searches for casinos in a specific state using Perplexity AI via Langchain
@@ -174,9 +180,185 @@ async function searchCasinosForState(
 }
 
 /**
+ * Gets all existing casino names from the database
+ * Returns both a Set for case-insensitive lookup and the unique original names array
+ */
+async function getExistingCasinoNames(): Promise<{
+  caseInsensitiveSet: Set<string>;
+  originalNames: string[];
+}> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  const existingCasinos = await db.select({ name: casinos.name }).from(casinos);
+  const allNames = existingCasinos.map((c) => c.name.trim());
+  
+  // Deduplicate names (case-insensitive) while preserving original casing
+  const seenLowercase = new Set<string>();
+  const uniqueOriginalNames: string[] = [];
+  
+  for (const name of allNames) {
+    const lowerName = name.toLowerCase();
+    if (!seenLowercase.has(lowerName)) {
+      seenLowercase.add(lowerName);
+      uniqueOriginalNames.push(name);
+    }
+  }
+  
+  const caseInsensitiveSet = new Set(uniqueOriginalNames.map((n) => n.toLowerCase()));
+
+  return {
+    caseInsensitiveSet,
+    originalNames: uniqueOriginalNames,
+  };
+}
+
+/**
+ * Uses Grok (xAI) to deduplicate casino names
+ * Returns a map of original name -> standardized name
+ */
+async function deduplicateCasinoNames(
+  casinoNames: string[],
+  existingNames: { caseInsensitiveSet: Set<string>; originalNames: string[] }
+): Promise<Map<string, string>> {
+  if (!process.env.XAI_API_KEY && !process.env.GROK_API_KEY) {
+    throw new Error("XAI_API_KEY or GROK_API_KEY environment variable is not set");
+  }
+
+  const apiKey = process.env.XAI_API_KEY || process.env.GROK_API_KEY;
+
+  // Initialize ChatOpenAI with xAI's Grok endpoint
+  // xAI's API is OpenAI-compatible, so we can use ChatOpenAI with their base URL
+  const chat = new ChatOpenAI({
+    modelName: "grok-4-fast-reasoning",
+    apiKey: apiKey,
+    configuration: {
+      baseURL: "https://api.x.ai/v1",
+    },
+    temperature: 0.1, // Low temperature for consistent deduplication
+    maxTokens: 4000,
+  } as any); // Type assertion needed for custom baseURL
+
+  // Create prompt with existing names and new names
+  const existingNamesList = existingNames.originalNames.sort();
+  const newNamesList = casinoNames.sort();
+
+  const prompt = `You are a data deduplication expert. Your task is to identify duplicate casino names and create a mapping from original names to standardized names.
+
+EXISTING CASINO NAMES IN DATABASE (use these exact names if a new casino matches):
+${existingNamesList.length > 0 ? existingNamesList.map((n, i) => `${i + 1}. ${n}`).join("\n") : "None"}
+
+NEW CASINO NAMES TO DEDUPLICATE:
+${newNamesList.map((n, i) => `${i + 1}. ${n}`).join("\n")}
+
+RULES:
+1. If a new casino name matches an existing name in the database (case-insensitive, ignoring punctuation variations), use the EXACT existing name from the database.
+2. If multiple new names refer to the same casino (e.g., "Caesars Palace" and "Caesar's Palace"), standardize them to one canonical name.
+3. Keep names consistent and professional (use full legal names when possible).
+4. Return a JSON object with "nameMapping" field containing original name -> standardized name pairs.
+5. Include ALL names in the mapping, even if they don't change (original -> original).
+
+Return ONLY valid JSON in this format:
+{
+  "nameMapping": {
+    "Original Name 1": "Standardized Name 1",
+    "Original Name 2": "Standardized Name 2",
+    ...
+  }
+}`;
+
+  logger.log("Deduplicating casino names with Grok", {
+    newNamesCount: casinoNames.length,
+    existingNamesCount: existingNames.originalNames.length,
+  });
+
+  try {
+    // Use structured output with Zod schema
+    const chatWithStructure = chat.withStructuredOutput(NameDeduplicationSchema, {
+      method: "jsonSchema",
+    });
+
+    const response = await chatWithStructure.invoke([
+      {
+        role: "system",
+        content:
+          "You are a data quality expert specializing in name deduplication. Always return valid JSON.",
+      },
+      {
+        role: "user",
+        content: prompt,
+      },
+    ]);
+
+    const nameMapping = response.nameMapping || {};
+    const mapping = new Map<string, string>();
+
+    // Convert the object to a Map
+    for (const [original, standardized] of Object.entries(nameMapping)) {
+      mapping.set(original, standardized);
+    }
+
+    // Calculate statistics
+    const standardizedNames = Array.from(mapping.values());
+    const uniqueStandardized = new Set(standardizedNames);
+    const existingNamesLowercase = new Set(
+      existingNames.originalNames.map((n) => n.toLowerCase())
+    );
+    
+    // Count how many were mapped to existing names
+    let mappedToExisting = 0;
+    for (const standardized of uniqueStandardized) {
+      if (existingNamesLowercase.has(standardized.toLowerCase())) {
+        mappedToExisting++;
+      }
+    }
+    
+    const trulyNew = uniqueStandardized.size - mappedToExisting;
+
+    logger.log("Name deduplication completed", {
+      totalMappings: mapping.size,
+      uniqueStandardized: uniqueStandardized.size,
+      mappedToExisting,
+      trulyNew,
+      existingNamesProvided: existingNames.originalNames.length,
+      newNamesProvided: casinoNames.length,
+    });
+
+    return mapping;
+  } catch (error: any) {
+    logger.error("Error deduplicating casino names with Grok", { error });
+    throw error;
+  }
+}
+
+/**
+ * Generates a unique casino code based on name and state
+ * Format: 4 consonant letters + state (e.g., "Caesars Palace" in NJ -> "CSSR-NJ")
+ */
+function generateCasinoCode(name: string, state: string): string {
+  // Define vowels to exclude (A, E, I, O, U, and Y)
+  const vowels = new Set(["A", "E", "I", "O", "U", "Y"]);
+  
+  // Extract all consonants from the name (uppercase, remove spaces and punctuation)
+  const cleanedName = name.toUpperCase().replace(/[^A-Z]/g, "");
+  const consonants = Array.from(cleanedName).filter((char) => !vowels.has(char));
+  
+  // Take first 4 consonants, pad with 'X' if needed
+  let code = consonants.slice(0, 4).join("");
+  
+  // If we don't have 4 consonants, pad with 'X'
+  if (code.length < 4) {
+    code = code.padEnd(4, "X");
+  }
+
+  return `${code}-${state}`;
+}
+
+/**
  * Stores or updates a casino in the database
  */
-async function upsertCasino(casino: CasinoResult): Promise<void> {
+async function upsertCasino(casino: CasinoResult & { code?: string }): Promise<void> {
   if (!db) {
     throw new Error("Database connection not available");
   }
@@ -205,6 +387,7 @@ async function upsertCasino(casino: CasinoResult): Promise<void> {
       .update(casinos)
       .set({
         type: casino.type || existing[0].type,
+        code: casino.code || existing[0].code,
         sourceUrls: mergedUrls.length > 0 ? mergedUrls : existing[0].sourceUrls,
         updatedAt: new Date(),
       })
@@ -219,11 +402,13 @@ async function upsertCasino(casino: CasinoResult): Promise<void> {
       name: casino.name,
       type: casino.type,
       state: casino.state,
+      code: casino.code,
       sourceUrls: casino.sourceUrls || [],
     });
 
     logger.log(`Inserted new casino: ${casino.name} in ${casino.state}`, {
       sourceUrlsCount: casino.sourceUrls?.length || 0,
+      code: casino.code,
     });
   }
 }
@@ -363,20 +548,101 @@ export const discoverCasinos = task({
       }
     }
 
-    // Store all casinos in database
-    metadata.set("status", "storing").set("totalCasinos", allCasinos.length);
+    // Deduplicate casino names using Grok
+    metadata.set("status", "deduplicating").set("totalCasinos", allCasinos.length);
 
-    logger.log(`Storing ${allCasinos.length} casinos in database`);
+    logger.log(`Deduplicating ${allCasinos.length} casino names with Grok`);
 
     if (!db) {
       throw new Error("Database connection not available");
     }
 
+    // Get existing casino names from database
+    const existingNames = await getExistingCasinoNames();
+    logger.log(`Retrieved existing casino names from database`, {
+      uniqueExistingNames: existingNames.originalNames.length,
+    });
+
+    // Get all unique casino names to deduplicate
+    const uniqueCasinoNames = Array.from(
+      new Set(allCasinos.map((c) => c.name.trim()))
+    );
+
+    logger.log(`Starting deduplication`, {
+      newUniqueNames: uniqueCasinoNames.length,
+      existingUniqueNames: existingNames.originalNames.length,
+      totalCasinosFound: allCasinos.length,
+    });
+
+    // Deduplicate names using Grok
+    const nameMapping = await deduplicateCasinoNames(uniqueCasinoNames, existingNames);
+
+    // Update all casinos with deduplicated names
+    // Create a case-insensitive lookup map for the name mapping
+    const caseInsensitiveMapping = new Map<string, string>();
+    for (const [original, standardized] of nameMapping.entries()) {
+      caseInsensitiveMapping.set(original.toLowerCase().trim(), standardized);
+    }
+
+    const deduplicatedCasinos: CasinoResult[] = allCasinos.map((casino) => {
+      const lookupKey = casino.name.trim();
+      const standardizedName =
+        nameMapping.get(lookupKey) ||
+        caseInsensitiveMapping.get(lookupKey.toLowerCase()) ||
+        lookupKey;
+      return {
+        ...casino,
+        name: standardizedName,
+      };
+    });
+
+    // Calculate deduplication statistics
+    const standardizedUniqueNames = new Set(deduplicatedCasinos.map((c) => c.name));
+    const existingNamesLowercase = new Set(
+      existingNames.originalNames.map((n) => n.toLowerCase())
+    );
+    
+    // Count how many standardized names match existing names
+    let mappedToExisting = 0;
+    for (const standardizedName of standardizedUniqueNames) {
+      if (existingNamesLowercase.has(standardizedName.toLowerCase())) {
+        mappedToExisting++;
+      }
+    }
+    
+    const trulyNew = standardizedUniqueNames.size - mappedToExisting;
+
+    logger.log(`Deduplication complete. Updated ${allCasinos.length} casinos with standardized names`, {
+      originalUniqueNames: uniqueCasinoNames.length,
+      standardizedUniqueNames: standardizedUniqueNames.size,
+      mappedToExisting,
+      trulyNew,
+      totalCasinosFound: allCasinos.length,
+    });
+
+    // Generate casino codes for all casinos
+    const casinosWithCodes: (CasinoResult & { code: string })[] = deduplicatedCasinos.map(
+      (casino) => {
+        const code = generateCasinoCode(casino.name, casino.state);
+        return {
+          ...casino,
+          code,
+        };
+      }
+    );
+
+    logger.log(`Generated casino codes for ${casinosWithCodes.length} casinos`);
+
+    // Store all casinos in database
+    metadata.set("status", "storing").set("totalCasinos", casinosWithCodes.length);
+
+    logger.log(`Storing ${casinosWithCodes.length} casinos in database`);
+
     let storedCount = 0;
     let updatedCount = 0;
     let errorCount = 0;
 
-    for (const casino of allCasinos) {
+    for (const casino of casinosWithCodes) {
       try {
         // Check if this is a new casino or update
         const existing = await db
@@ -412,6 +678,7 @@ export const discoverCasinos = task({
 
     const summary = {
       totalFound: allCasinos.length,
+      deduplicated: casinosWithCodes.length,
       stored: storedCount,
       updated: updatedCount,
       errors: errorCount,
