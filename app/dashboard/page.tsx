@@ -139,7 +139,7 @@ export default function DashboardPage() {
           <RecentActivitiesWidget type="offers" />
         </div>
 
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-3">
           <BarChartWidget />
         </div>
 
