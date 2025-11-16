@@ -156,7 +156,7 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
 
   if (isLoading) {
     return (
-      <Card className="h-[340px] flex flex-col">
+      <Card className="h-[267px] flex flex-col">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">{title}</CardTitle>
         </CardHeader>
@@ -169,7 +169,7 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
 
   if (error) {
     return (
-      <Card className="h-[340px] flex flex-col">
+      <Card className="h-[267px] flex flex-col">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">{title}</CardTitle>
         </CardHeader>
@@ -186,7 +186,7 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
 
   if (allItems.length === 0) {
     return (
-      <Card className="h-[340px] flex flex-col">
+      <Card className="h-[267px] flex flex-col">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">{title}</CardTitle>
         </CardHeader>
@@ -198,7 +198,7 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
   }
 
   return (
-    <Card className="h-[340px] flex flex-col">
+    <Card className="h-[267px] flex flex-col">
       <CardHeader className="pb-3">
         <CardTitle className="text-base">{title}</CardTitle>
       </CardHeader>

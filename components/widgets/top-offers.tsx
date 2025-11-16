@@ -117,7 +117,7 @@ export function TopOffersWidget() {
   const error = selectedState === "all" ? undefined : filteredError;
 
   return (
-    <Card className="h-[340px] flex flex-col">
+    <Card className="h-[280px] flex flex-col">
       <CardHeader className="pb-3 flex-shrink-0">
         <div className="flex items-center justify-between">
           <CardTitle className="text-base">Top Offers</CardTitle>

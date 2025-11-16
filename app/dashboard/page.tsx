@@ -101,52 +101,60 @@ export default function DashboardPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* Stats Widgets */}
-        <StatsWidget
-          title="Total Casinos"
-          value={formatNumber(stats.totalCasinos)}
-          change={calculatePercentageChange(
-            stats.totalCasinos,
-            stats.previous?.totalCasinos
-          )}
-          description="from last day"
-        />
-        <StatsWidget
-          title="Total States"
-          value={formatNumber(stats.totalStates)}
-          change={calculatePercentageChange(
-            stats.totalStates,
-            stats.previous?.totalStates
-          )}
-          description="from last day"
-        />
-        <StatsWidget
-          title="Total Promotions"
-          value={formatNumber(stats.totalPromotions)}
-          change={calculatePercentageChange(
-            stats.totalPromotions,
-            stats.previous?.totalPromotions
-          )}
-          description="from last day"
-        />
+      <div className="space-y-6">
+        {/* Top Row: Stats + Map (2/3) and Sidebar (1/3) */}
+        <div className="flex flex-col lg:flex-row gap-6">
+          {/* Left Side: Stats Widgets + US Map (2/3 width) */}
+          <div className="flex-1 lg:w-2/3 space-y-6">
+            {/* Stats Widgets */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <StatsWidget
+                title="Total Casinos"
+                value={formatNumber(stats.totalCasinos)}
+                change={calculatePercentageChange(
+                  stats.totalCasinos,
+                  stats.previous?.totalCasinos
+                )}
+                description="from last day"
+              />
+              <StatsWidget
+                title="Total States"
+                value={formatNumber(stats.totalStates)}
+                change={calculatePercentageChange(
+                  stats.totalStates,
+                  stats.previous?.totalStates
+                )}
+                description="from last day"
+              />
+              <StatsWidget
+                title="Total Promotions"
+                value={formatNumber(stats.totalPromotions)}
+                change={calculatePercentageChange(
+                  stats.totalPromotions,
+                  stats.previous?.totalPromotions
+                )}
+                description="from last day"
+              />
+            </div>
+            {/* US State Coverage Map */}
+            <USMapWidget />
+          </div>
 
-        {/* Charts */}
-        <div className="lg:col-span-2">
-          <USMapWidget />
-        </div>
-        <div className="space-y-6">
-          <TopOffersWidget />
-          <RecentActivitiesWidget type="casinos" />
-          <RecentActivitiesWidget type="offers" />
+          {/* Right Side: Top Offers + Recent Activities (1/3 width) */}
+          <div className="lg:w-1/3 space-y-6">
+            <TopOffersWidget />
+            <RecentActivitiesWidget type="casinos" />
+            <RecentActivitiesWidget type="offers" />
+          </div>
         </div>
 
-        <div className="lg:col-span-3">
+        {/* Bar Chart - Full Width */}
+        <div>
           <BarChartWidget />
         </div>
 
-        {/* Table */}
-        <div className="lg:col-span-3">
+        {/* Table - Full Width */}
+        <div>
           <DataTable />
         </div>
       </div>
