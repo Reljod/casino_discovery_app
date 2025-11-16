@@ -154,7 +154,7 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
     };
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  const title = type === "casinos" ? "Recent Casinos" : "Recent Offers";
+  const title = type === "casinos" ? "Recently Added Casinos" : "Recently Added Promotional Offers";
 
   if (isLoading) {
     return (

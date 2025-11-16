@@ -359,7 +359,6 @@ function CasinosTable() {
                   // A casino is "new" if it's in the latest version and not version 0
                   // The API already filters to only return casinos from version 1 that don't exist in version 0
                   const isNew = isNewVersion && row.original.version > 0;
-                  const hasGoodOffer = row.original.hasGoodOffer ?? false;
                   
                   return (
                     <tr
@@ -376,15 +375,8 @@ function CasinosTable() {
                         isNew ? "bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500" : ""
                       } ${
                         isOldVersion || row.original.version === 0 ? "bg-gray-100 dark:bg-gray-900/30 text-muted-foreground opacity-60" : ""
-                      } ${
-                        hasGoodOffer ? "border-2 border-green-700 dark:border-green-600" : ""
                       }`}
                     >
-                      {hasGoodOffer && (
-                        <span className="absolute top-0 right-0 bg-green-700 dark:bg-green-600 text-white text-[10px] px-2 py-0.5 rounded-bl-md rounded-tr-md font-medium">
-                          Good offer
-                        </span>
-                      )}
                       {row.getVisibleCells().map((cell) => (
                         <td key={cell.id} className="p-3 text-xs">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -723,7 +715,6 @@ function OffersTable() {
                   // An offer is "new" if it's in the latest version and not version 0
                   // The API already filters to only return offers from version 1 that don't exist in version 0
                   const isNew = isNewVersion && row.original.version > 0;
-                  const isGoodOffer = row.original.isGoodOffer ?? false;
                   
                   return (
                     <tr
@@ -740,15 +731,8 @@ function OffersTable() {
                         isNew ? "bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500" : ""
                       } ${
                         isOldVersion || row.original.version === 0 ? "bg-gray-100 dark:bg-gray-900/30 text-muted-foreground opacity-60" : ""
-                      } ${
-                        isGoodOffer ? "border-2 border-green-700 dark:border-green-600" : ""
                       }`}
                     >
-                      {isGoodOffer && (
-                        <span className="absolute top-0 right-0 bg-green-700 dark:bg-green-600 text-white text-[10px] px-2 py-0.5 rounded-bl-md rounded-tr-md font-medium">
-                          Good offer
-                        </span>
-                      )}
                       {row.getVisibleCells().map((cell) => (
                         <td key={cell.id} className="p-3 text-xs">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}

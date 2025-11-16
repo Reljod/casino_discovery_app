@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { casinos, casinoOffers } from "./db/schema";
+import { casinos, casinoOffers, cronRuns } from "./db/schema";
 import { eq, and, max, sql, count, lt, desc } from "drizzle-orm";
 
 export interface DashboardStats {
@@ -23,7 +23,8 @@ export interface StateLevelStats {
 }
 
 /**
- * Gets the latest version number from the casinos table
+ * Gets the latest version number from the cron_runs table
+ * Only returns completed runs to ensure dashboard only shows successful pipeline executions
  */
 export async function getLatestVersion(): Promise<number> {
   if (!db) {
@@ -31,19 +32,19 @@ export async function getLatestVersion(): Promise<number> {
   }
 
   const result = await db
-    .select({ maxVersion: max(casinos.version) })
-    .from(casinos);
+    .select({ maxVersion: max(cronRuns.version) })
+    .from(cronRuns)
+    .where(eq(cronRuns.status, "completed"));
 
-  return result[0]?.maxVersion ?? 0;
+  return result[0]?.maxVersion ?? 1;
 }
 
 /**
- * Gets the previous version number (latest - 1)
- * Returns 0 if no previous version exists
+ * Gets the previous version number
+ * Returns 0 as a fixed value for "previous" version
  */
 export async function getPreviousVersion(): Promise<number> {
-  const latest = await getLatestVersion();
-  return Math.max(0, latest - 1);
+  return 0;
 }
 
 /**

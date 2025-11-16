@@ -2,6 +2,9 @@ import { logger, schedules, metadata } from "@trigger.dev/sdk/v3";
 import { discoverCasinos } from "./discover-casinos";
 import { discoverCasinoOffers } from "./fetch-casino-offers";
 import { rankCasinoOffers } from "./rank-casino-offers";
+import { db } from "../lib/db";
+import { cronRuns } from "../lib/db/schema";
+import { max, eq } from "drizzle-orm";
 
 /**
  * Scheduled task that runs daily at 3AM UTC
@@ -19,7 +22,27 @@ export const cronPipeline = schedules.task({
       lastRun: payload.lastTimestamp,
     });
 
-    metadata.set("status", "running").set("scheduledTime", payload.timestamp.toISOString());
+    if (!db) {
+      throw new Error("Database connection not available");
+    }
+
+    // Get the latest completed version from cron_runs table
+    const latestVersionResult = await db
+      .select({ maxVersion: max(cronRuns.version) })
+      .from(cronRuns)
+      .where(eq(cronRuns.status, "completed"));
+    
+    const latestVersion = latestVersionResult[0]?.maxVersion ?? 0;
+    const newVersion = latestVersion + 1;
+
+    logger.log(`Calculated new version: ${newVersion} (latest completed: ${latestVersion})`, {
+      latestVersion,
+      newVersion,
+    });
+
+    metadata.set("status", "running").set("scheduledTime", payload.timestamp.toISOString()).set("version", newVersion);
+
+    const startedAt = new Date();
 
     const results = {
       discoverCasinos: null as any,
@@ -131,8 +154,20 @@ export const cronPipeline = schedules.task({
     }
 
     // All steps completed successfully
+    const completedAt = new Date();
     metadata.set("status", "completed");
+
+    // Insert cron run record with completed status
+    // Only completed runs are stored so dashboard only shows successful runs
+    await db.insert(cronRuns).values({
+      version: newVersion,
+      startedAt: startedAt,
+      completedAt: completedAt,
+      status: "completed",
+    });
+
     logger.log("Daily casino discovery pipeline completed successfully", {
+      version: newVersion,
       discoverCasinos: results.discoverCasinos,
       discoverCasinoOffers: results.discoverCasinoOffers,
       rankCasinoOffers: results.rankCasinoOffers,
@@ -140,8 +175,9 @@ export const cronPipeline = schedules.task({
 
     return {
       success: true,
+      version: newVersion,
       results,
-      completedAt: new Date().toISOString(),
+      completedAt: completedAt.toISOString(),
     };
   },
 });

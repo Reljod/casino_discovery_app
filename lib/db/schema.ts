@@ -56,3 +56,13 @@ export const casinoOffersRankingRelations = relations(casinoOffersRanking, ({ on
   }),
 }));
 
+export const cronRuns = pgTable("cron_runs", {
+  id: serial("id").primaryKey(),
+  version: integer("version").notNull(),
+  startedAt: timestamp("started_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+  status: text("status"), // e.g., "running", "completed", "failed"
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
