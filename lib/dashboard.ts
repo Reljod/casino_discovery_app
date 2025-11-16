@@ -18,6 +18,8 @@ export interface StateLevelStats {
   state: string;
   casinoCount: number;
   offerCount: number;
+  missingCasinos?: number;
+  missingOffers?: number;
 }
 
 /**
@@ -82,6 +84,290 @@ export async function getTotalStates(version: number): Promise<number> {
     .where(eq(casinos.version, version));
 
   return Number(result[0]?.count ?? 0);
+}
+
+/**
+ * Gets count of missing casinos per state (casinos that exist in current version but not in previous version)
+ * Casinos are matched by name
+ * Returns a map of state code -> missing count
+ */
+export async function getMissingCasinosByState(
+  currentVersion: number,
+  previousVersion: number
+): Promise<Map<string, number>> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  const missingByState = new Map<string, number>();
+
+  if (previousVersion < 0 || previousVersion >= currentVersion) {
+    return missingByState;
+  }
+
+  // Get all casinos from previous version
+  const previousCasinos = await db
+    .select({
+      state: casinos.state,
+      name: casinos.name,
+    })
+    .from(casinos)
+    .where(eq(casinos.version, previousVersion));
+
+  // Get all casinos from current version
+  const currentCasinos = await db
+    .select({
+      state: casinos.state,
+      name: casinos.name,
+    })
+    .from(casinos)
+    .where(eq(casinos.version, currentVersion));
+
+  if (currentCasinos.length === 0) {
+    return missingByState;
+  }
+
+  // Create a lookup set for previous version casinos grouped by state
+  // Map<state, Set<casinoName>>
+  const previousLookupByState = new Map<string, Set<string>>();
+  for (const casino of previousCasinos) {
+    if (!previousLookupByState.has(casino.state)) {
+      previousLookupByState.set(casino.state, new Set());
+    }
+    previousLookupByState.get(casino.state)!.add(casino.name);
+  }
+
+  // Group current casinos by state and count missing ones
+  // For each casino in current version, check if it exists in previous version
+  // If a casino from current doesn't exist in previous, it's missing (new)
+  const currentByState = new Map<string, Set<string>>();
+  for (const casino of currentCasinos) {
+    if (!currentByState.has(casino.state)) {
+      currentByState.set(casino.state, new Set());
+    }
+    currentByState.get(casino.state)!.add(casino.name);
+  }
+
+  // Count missing casinos per state
+  // Check each casino from current version against previous version
+  for (const [state, currentSet] of currentByState) {
+    const previousSet = previousLookupByState.get(state) || new Set();
+    let missingCount = 0;
+    // Check each casino from current version against previous version
+    for (const casinoName of currentSet) {
+      // If casino from current doesn't exist in previous, it's missing (new)
+      if (!previousSet.has(casinoName)) {
+        missingCount++;
+      }
+    }
+    // Include all states, even if missingCount is 0
+    missingByState.set(state, missingCount);
+  }
+
+  return missingByState;
+}
+
+/**
+ * Gets count of casinos that exist in current version but not in previous version
+ * Casinos are matched by name
+ */
+export async function getMissingCasinosCount(
+  currentVersion: number,
+  previousVersion: number
+): Promise<number> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  if (previousVersion < 0 || previousVersion >= currentVersion) {
+    return 0;
+  }
+
+  // Get all casinos from previous version
+  const previousCasinos = await db
+    .select({
+      name: casinos.name,
+    })
+    .from(casinos)
+    .where(eq(casinos.version, previousVersion));
+
+  // Get all casinos from current version
+  const currentCasinos = await db
+    .select({
+      name: casinos.name,
+    })
+    .from(casinos)
+    .where(eq(casinos.version, currentVersion));
+
+  if (currentCasinos.length === 0) {
+    return 0;
+  }
+
+  // Create a lookup set for previous version casinos (by name)
+  const previousLookup = new Set<string>();
+  for (const casino of previousCasinos) {
+    previousLookup.add(casino.name);
+  }
+
+  // Count unique casinos from current that don't exist in previous
+  // Deduplicate current casinos by name
+  const currentLookup = new Set<string>();
+  for (const casino of currentCasinos) {
+    currentLookup.add(casino.name);
+  }
+
+  // Count missing casinos (casinos in current that don't exist in previous)
+  let missingCount = 0;
+  for (const casinoName of currentLookup) {
+    if (!previousLookup.has(casinoName)) {
+      missingCount++;
+    }
+  }
+
+  return missingCount;
+}
+
+/**
+ * Gets count of missing casino offers per state (offers that exist in current version but not in previous version)
+ * Offers are matched by offerName
+ * Returns a map of state code -> missing count
+ */
+export async function getMissingCasinoOffersByState(
+  currentVersion: number,
+  previousVersion: number
+): Promise<Map<string, number>> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  const missingByState = new Map<string, number>();
+
+  if (previousVersion < 0 || previousVersion >= currentVersion) {
+    return missingByState;
+  }
+
+  // Get all offers from previous version with casino state info
+  const previousOffers = await db
+    .select({
+      offerName: casinoOffers.offerName,
+      state: casinos.state,
+    })
+    .from(casinoOffers)
+    .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id))
+    .where(eq(casinoOffers.version, previousVersion));
+
+  // Get all offers from current version with casino state info
+  const currentOffers = await db
+    .select({
+      offerName: casinoOffers.offerName,
+      state: casinos.state,
+    })
+    .from(casinoOffers)
+    .innerJoin(casinos, eq(casinoOffers.casinoId, casinos.id))
+    .where(eq(casinoOffers.version, currentVersion));
+
+  if (currentOffers.length === 0) {
+    return missingByState;
+  }
+
+  // Create a lookup set for previous version offers grouped by state
+  // Map<state, Set<offerName>>
+  const previousLookupByState = new Map<string, Set<string>>();
+  for (const offer of previousOffers) {
+    if (!previousLookupByState.has(offer.state)) {
+      previousLookupByState.set(offer.state, new Set());
+    }
+    previousLookupByState.get(offer.state)!.add(offer.offerName);
+  }
+
+  // Group current offers by state and count missing ones
+  // For each offer in current version, check if it exists in previous version
+  // If an offer from current doesn't exist in previous, it's missing (new)
+  const currentByState = new Map<string, Set<string>>();
+  for (const offer of currentOffers) {
+    if (!currentByState.has(offer.state)) {
+      currentByState.set(offer.state, new Set());
+    }
+    currentByState.get(offer.state)!.add(offer.offerName);
+  }
+
+  // Count missing offers per state
+  // Check each offer from current version against previous version
+  for (const [state, currentSet] of currentByState) {
+    const previousSet = previousLookupByState.get(state) || new Set();
+    let missingCount = 0;
+    // Check each offer from current version against previous version
+    for (const offerName of currentSet) {
+      // If offer from current doesn't exist in previous, it's missing (new)
+      if (!previousSet.has(offerName)) {
+        missingCount++;
+      }
+    }
+    // Include all states, even if missingCount is 0
+    missingByState.set(state, missingCount);
+  }
+
+  return missingByState;
+}
+
+/**
+ * Gets count of casino offers that exist in current version but not in previous version
+ * Offers are matched by offerName
+ */
+export async function getMissingCasinoOffersCount(
+  currentVersion: number,
+  previousVersion: number
+): Promise<number> {
+  if (!db) {
+    throw new Error("Database connection not available");
+  }
+
+  if (previousVersion < 0 || previousVersion >= currentVersion) {
+    return 0;
+  }
+
+  // Get all offers from previous version
+  const previousOffers = await db
+    .select({
+      offerName: casinoOffers.offerName,
+    })
+    .from(casinoOffers)
+    .where(eq(casinoOffers.version, previousVersion));
+
+  // Get all offers from current version
+  const currentOffers = await db
+    .select({
+      offerName: casinoOffers.offerName,
+    })
+    .from(casinoOffers)
+    .where(eq(casinoOffers.version, currentVersion));
+
+  if (currentOffers.length === 0) {
+    return 0;
+  }
+
+  // Create a lookup set for previous version offers (by offerName)
+  const previousLookup = new Set<string>();
+  for (const offer of previousOffers) {
+    previousLookup.add(offer.offerName);
+  }
+
+  // Count unique offers from current that don't exist in previous
+  // Deduplicate current offers by offerName
+  const currentLookup = new Set<string>();
+  for (const offer of currentOffers) {
+    currentLookup.add(offer.offerName);
+  }
+
+  // Count missing offers (offers in current that don't exist in previous)
+  let missingCount = 0;
+  for (const offerName of currentLookup) {
+    if (!previousLookup.has(offerName)) {
+      missingCount++;
+    }
+  }
+
+  return missingCount;
 }
 
 /**

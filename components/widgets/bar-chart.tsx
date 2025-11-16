@@ -354,8 +354,9 @@ function CasinosTable() {
                     : null;
                   const isOldVersion = latestVersion !== null && row.original.version < latestVersion;
                   const isNewVersion = latestVersion !== null && row.original.version === latestVersion && !isOldVersion;
-                  // Only show green if it's the latest version AND created recently (not version 0)
-                  const isNew = isNewVersion && row.original.version > 0 && isNewItem(row.original.createdAt);
+                  // A casino is "new" if it's in the latest version and not version 0
+                  // The API already filters to only return casinos from version 1 that don't exist in version 0
+                  const isNew = isNewVersion && row.original.version > 0;
                   const hasGoodOffer = row.original.hasGoodOffer ?? false;
                   
                   return (
@@ -708,8 +709,9 @@ function OffersTable() {
                     : null;
                   const isOldVersion = latestVersion !== null && row.original.version < latestVersion;
                   const isNewVersion = latestVersion !== null && row.original.version === latestVersion && !isOldVersion;
-                  // Only show green if it's the latest version AND created recently (not version 0)
-                  const isNew = isNewVersion && row.original.version > 0 && isNewItem(row.original.createdAt);
+                  // An offer is "new" if it's in the latest version and not version 0
+                  // The API already filters to only return offers from version 1 that don't exist in version 0
+                  const isNew = isNewVersion && row.original.version > 0;
                   const isGoodOffer = row.original.isGoodOffer ?? false;
                   
                   return (

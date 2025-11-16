@@ -3,6 +3,8 @@ import {
   getStateLevelStats,
   getLatestVersion,
   getPreviousVersion,
+  getMissingCasinosByState,
+  getMissingCasinoOffersByState,
 } from "@/lib/dashboard";
 
 export async function GET(request: NextRequest) {
@@ -30,15 +32,26 @@ export async function GET(request: NextRequest) {
     }
 
     // Get state-level statistics for latest version
-    const stats = await getStateLevelStats(targetVersion);
+    let stats = await getStateLevelStats(targetVersion);
 
     // If requested, also get previous version stats for comparison
     let previousStats: typeof stats | undefined;
     let prevVersion: number | undefined;
+    let missingCasinosByState: Map<string, number> | undefined;
+    let missingOffersByState: Map<string, number> | undefined;
     if (includePrevious) {
       prevVersion = await getPreviousVersion();
       if (prevVersion >= 0 && prevVersion < targetVersion) {
         previousStats = await getStateLevelStats(prevVersion);
+        missingCasinosByState = await getMissingCasinosByState(targetVersion, prevVersion);
+        missingOffersByState = await getMissingCasinoOffersByState(targetVersion, prevVersion);
+        
+        // Add missing casinos and offers count to stats
+        stats = stats.map((stat) => ({
+          ...stat,
+          missingCasinos: missingCasinosByState?.get(stat.state) ?? 0,
+          missingOffers: missingOffersByState?.get(stat.state) ?? 0,
+        }));
       }
     }
 

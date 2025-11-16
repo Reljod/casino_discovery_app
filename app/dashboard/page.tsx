@@ -13,6 +13,8 @@ interface DashboardResponse {
   totalCasinos: number;
   totalStates: number;
   totalPromotions: number;
+  missingCasinos?: number;
+  missingCasinoOffers?: number;
   previous?: {
     version: number;
     totalCasinos: number;
@@ -90,6 +92,8 @@ export default function DashboardPage() {
     totalCasinos: 0,
     totalStates: 0,
     totalPromotions: 0,
+    missingCasinos: 0,
+    missingCasinoOffers: 0,
   };
 
   return (
@@ -107,22 +111,13 @@ export default function DashboardPage() {
           {/* Left Side: Stats Widgets + US Map (2/3 width) */}
           <div className="flex-1 lg:w-2/3 space-y-6">
             {/* Stats Widgets */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
               <StatsWidget
                 title="Total Casinos"
                 value={formatNumber(stats.totalCasinos)}
                 change={calculatePercentageChange(
                   stats.totalCasinos,
                   stats.previous?.totalCasinos
-                )}
-                description="from last day"
-              />
-              <StatsWidget
-                title="Total States"
-                value={formatNumber(stats.totalStates)}
-                change={calculatePercentageChange(
-                  stats.totalStates,
-                  stats.previous?.totalStates
                 )}
                 description="from last day"
               />
@@ -134,6 +129,26 @@ export default function DashboardPage() {
                   stats.previous?.totalPromotions
                 )}
                 description="from last day"
+              />
+              <StatsWidget
+                title="Total Missing Casinos"
+                value={formatNumber(stats.missingCasinos ?? 0)}
+                change={calculatePercentageChange(
+                  stats.totalCasinos,
+                  stats.previous?.totalCasinos
+                )}
+                description="from last day"
+                variant="red"
+              />
+              <StatsWidget
+                title="Total Missing Offers"
+                value={formatNumber(stats.missingCasinoOffers ?? 0)}
+                change={calculatePercentageChange(
+                  stats.totalPromotions,
+                  stats.previous?.totalPromotions
+                )}
+                description="from last day"
+                variant="red"
               />
             </div>
             {/* US State Coverage Map */}
@@ -161,4 +176,5 @@ export default function DashboardPage() {
     </div>
   );
 }
+
 

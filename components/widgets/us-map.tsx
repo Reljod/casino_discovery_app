@@ -18,6 +18,8 @@ interface StateStats {
   state: string;
   casinoCount: number;
   offerCount: number;
+  missingCasinos?: number;
+  missingOffers?: number;
 }
 
 interface StatesResponse {
@@ -31,12 +33,12 @@ interface StatesResponse {
 const SUPPORTED_STATES = new Set(["NJ", "MI", "PA", "WV"]);
 
 // Color scale for supported states
-const getStateColor = (value: number, maxValue: number, metric: "casinos" | "offers" | "missing"): string => {
+const getStateColor = (value: number, maxValue: number, metric: "casinos" | "offers" | "missing" | "missingOffers"): string => {
   if (value === 0) return "#e5e7eb"; // gray for 0
   const intensity = Math.min(value / maxValue, 1);
   
-  if (metric === "missing") {
-    // Red gradient from light to dark for missing casinos
+  if (metric === "missing" || metric === "missingOffers") {
+    // Red gradient from light to dark for missing casinos/offers
     const hue = 0; // red
     const saturation = 60 + intensity * 40; // 60-100%
     const lightness = 90 - intensity * 40; // 90-50%
@@ -129,12 +131,13 @@ interface TooltipData {
   casinoCount: number;
   offerCount: number;
   missingCasinos: number;
+  missingOffers: number;
   x: number;
   y: number;
 }
 
 export function USMapWidget() {
-  const [metric, setMetric] = useState<"casinos" | "offers" | "missing">("missing");
+  const [metric, setMetric] = useState<"casinos" | "offers" | "missing" | "missingOffers">("missing");
   const [tooltip, setTooltip] = useState<TooltipData | null>(null);
 
   const { data, isLoading, error } = useQuery<StatesResponse>({
@@ -161,14 +164,15 @@ export function USMapWidget() {
   // Calculate value based on selected metric
   const getValue = (stateCode: string): number => {
     const stats = stateStatsMap.get(stateCode);
-    const prevStats = previousStatsMap.get(stateCode);
     
     if (metric === "missing") {
-      const current = stats?.casinoCount ?? 0;
-      const previous = prevStats?.casinoCount ?? 0;
-      // Ensure we never return negative values: latest - previous, minimum 0
-      const difference = current - previous;
-      return Math.max(0, difference);
+      // Use the missingCasinos field from the API, which correctly calculates
+      // casinos that exist in current version but not in previous version
+      return stats?.missingCasinos ?? 0;
+    } else if (metric === "missingOffers") {
+      // Use the missingOffers field from the API, which correctly calculates
+      // offers that exist in current version but not in previous version
+      return stats?.missingOffers ?? 0;
     } else if (metric === "casinos") {
       return stats?.casinoCount ?? 0;
     } else {
@@ -181,12 +185,11 @@ export function USMapWidget() {
     ? Math.max(
         ...data.states.map((s) => {
           if (metric === "missing") {
-            const prevStats = previousStatsMap.get(s.state);
-            const current = s.casinoCount ?? 0;
-            const previous = prevStats?.casinoCount ?? 0;
-            // Ensure we never return negative values: latest - previous, minimum 0
-            const difference = current - previous;
-            return Math.max(0, difference);
+            // Use the missingCasinos field from the API
+            return s.missingCasinos ?? 0;
+          } else if (metric === "missingOffers") {
+            // Use the missingOffers field from the API
+            return s.missingOffers ?? 0;
           } else if (metric === "casinos") {
             return s.casinoCount ?? 0;
           } else {
@@ -199,16 +202,20 @@ export function USMapWidget() {
   // Helper function to get all stats for a state
   const getStateInfo = (stateCode: string) => {
     const stats = stateStatsMap.get(stateCode);
-    const prevStats = previousStatsMap.get(stateCode);
     const casinoCount = stats?.casinoCount ?? 0;
     const offerCount = stats?.offerCount ?? 0;
-    const previousCasinoCount = prevStats?.casinoCount ?? 0;
-    const missingCasinos = Math.max(0, casinoCount - previousCasinoCount);
+    // Use the missingCasinos field from the API, which correctly calculates
+    // casinos that exist in current version but not in previous version
+    const missingCasinos = stats?.missingCasinos ?? 0;
+    // Use the missingOffers field from the API, which correctly calculates
+    // offers that exist in current version but not in previous version
+    const missingOffers = stats?.missingOffers ?? 0;
     
     return {
       casinoCount,
       offerCount,
       missingCasinos,
+      missingOffers,
     };
   };
 
@@ -248,6 +255,7 @@ export function USMapWidget() {
       casinoCount: info.casinoCount,
       offerCount: info.offerCount,
       missingCasinos: info.missingCasinos,
+      missingOffers: info.missingOffers,
       x,
       y,
     });
@@ -266,13 +274,14 @@ export function USMapWidget() {
           <Select
             value={metric}
             onChange={(e) =>
-              setMetric(e.target.value as "casinos" | "offers" | "missing")
+              setMetric(e.target.value as "casinos" | "offers" | "missing" | "missingOffers")
             }
             className="w-48"
           >
             <option value="casinos">Number of Casinos</option>
             <option value="offers">Number of Casino Offers</option>
             <option value="missing">Missing Casinos</option>
+            <option value="missingOffers">Missing Casino Offers</option>
           </Select>
         </div>
       </CardHeader>
@@ -497,13 +506,17 @@ export function USMapWidget() {
                     <span className="text-muted-foreground">Missing Casinos:</span>
                     <span className="font-medium text-popover-foreground">{tooltip.missingCasinos}</span>
                   </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-muted-foreground">Missing Offers:</span>
+                    <span className="font-medium text-popover-foreground">{tooltip.missingOffers}</span>
+                  </div>
                 </div>
               </div>
             )}
             <div className="mt-4 flex items-center justify-center gap-4 text-sm text-muted-foreground">
               <div className="flex items-center gap-2">
                 <div className={`w-4 h-4 rounded ${
-                  metric === "missing" 
+                  metric === "missing" || metric === "missingOffers"
                     ? "bg-red-200" 
                     : metric === "offers" 
                     ? "bg-yellow-200" 
