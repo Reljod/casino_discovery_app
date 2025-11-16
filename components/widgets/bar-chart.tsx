@@ -15,6 +15,7 @@ import {
 } from "@tanstack/react-table";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { useModal } from "@/components/modals/modal-context";
 
 const STATE_ABBREV_TO_NAME: Record<string, string> = {
   AL: "Alabama",
@@ -140,6 +141,7 @@ function CasinosTable() {
     { id: "name", desc: false },
   ]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
+  const { openCasinoModal } = useModal();
 
   const {
     data,
@@ -362,7 +364,15 @@ function CasinosTable() {
                   return (
                     <tr
                       key={row.id}
-                      className={`border-b hover:bg-muted/50 relative ${
+                      onClick={(e) => {
+                        // Don't trigger if clicking on a button or interactive element
+                        const target = e.target as HTMLElement;
+                        if (target.tagName === "BUTTON" || target.closest("button")) {
+                          return;
+                        }
+                        openCasinoModal(row.original.id);
+                      }}
+                      className={`border-b hover:bg-muted/50 relative cursor-pointer ${
                         isNew ? "bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500" : ""
                       } ${
                         isOldVersion || row.original.version === 0 ? "bg-gray-100 dark:bg-gray-900/30 text-muted-foreground opacity-60" : ""
@@ -426,6 +436,7 @@ function OffersTable() {
     { id: "casinoName", desc: false },
   ]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
+  const { openOfferModal } = useModal();
 
   const {
     data,
@@ -717,7 +728,15 @@ function OffersTable() {
                   return (
                     <tr
                       key={row.id}
-                      className={`border-b hover:bg-muted/50 relative ${
+                      onClick={(e) => {
+                        // Don't trigger if clicking on a button or interactive element
+                        const target = e.target as HTMLElement;
+                        if (target.tagName === "BUTTON" || target.closest("button")) {
+                          return;
+                        }
+                        openOfferModal(row.original.id);
+                      }}
+                      className={`border-b hover:bg-muted/50 relative cursor-pointer ${
                         isNew ? "bg-green-50 dark:bg-green-950/20 border-l-4 border-l-green-500" : ""
                       } ${
                         isOldVersion || row.original.version === 0 ? "bg-gray-100 dark:bg-gray-900/30 text-muted-foreground opacity-60" : ""

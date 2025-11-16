@@ -13,6 +13,7 @@
     "@langchain/core": "^1.0.5",
     "@langchain/openai": "^1.1.1",
     "@perplexity-ai/perplexity_ai": "^0.16.0",
+    "@radix-ui/react-dialog": "^1.1.15",
     "@supabase/supabase-js": "^2.81.1",
     "@tanstack/react-query": "^5.62.0",
     "@tanstack/react-table": "^8.21.3",

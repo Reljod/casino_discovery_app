@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useModal } from "@/components/modals/modal-context";
 
 interface RecentCasino {
   id: number;
@@ -115,6 +116,7 @@ async function fetchRecentActivities(
 
 export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const { openCasinoModal, openOfferModal } = useModal();
 
   const {
     data,
@@ -209,7 +211,8 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
               {(allItems as RecentCasino[]).map((casino) => (
                 <div
                   key={casino.id}
-                  className="border-b pb-2 last:border-b-0 last:pb-0"
+                  onClick={() => openCasinoModal(casino.id)}
+                  className="border-b pb-2 last:border-b-0 last:pb-0 cursor-pointer hover:bg-muted/50 transition-colors rounded px-2 py-1"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1">
@@ -229,7 +232,8 @@ export function RecentActivitiesWidget({ type }: RecentActivitiesWidgetProps) {
               {(allItems as RecentCasinoOffer[]).map((offer) => (
                 <div
                   key={offer.id}
-                  className="border-b pb-2 last:border-b-0 last:pb-0"
+                  onClick={() => openOfferModal(offer.id)}
+                  className="border-b pb-2 last:border-b-0 last:pb-0 cursor-pointer hover:bg-muted/50 transition-colors rounded px-2 py-1"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1">

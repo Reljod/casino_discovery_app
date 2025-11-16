@@ -7,6 +7,9 @@ import { USMapWidget } from "@/components/widgets/us-map";
 import { BarChartWidget } from "@/components/widgets/bar-chart";
 import { StatsWidget } from "@/components/widgets/stats";
 import { TopOffersWidget } from "@/components/widgets/top-offers";
+import { ModalProvider } from "@/components/modals/modal-context";
+import { CasinoDetailModal } from "@/components/modals/casino-detail-modal";
+import { CasinoOfferDetailModal } from "@/components/modals/casino-offer-detail-modal";
 
 interface DashboardResponse {
   version: number;
@@ -97,15 +100,16 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background p-8">
-      <div className="mb-8">
-        <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
-        <p className="text-muted-foreground mt-2">
-          Overview of your casino discovery analytics
-        </p>
-      </div>
+    <ModalProvider>
+      <div className="min-h-screen bg-background p-8">
+        <div className="mb-8">
+          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
+          <p className="text-muted-foreground mt-2">
+            Overview of your casino discovery analytics
+          </p>
+        </div>
 
-      <div className="space-y-6">
+        <div className="space-y-6">
         {/* Top Row: Stats + Map (2/3) and Sidebar (1/3) */}
         <div className="flex flex-col lg:flex-row gap-6">
           {/* Left Side: Stats Widgets + US Map (2/3 width) */}
@@ -173,7 +177,10 @@ export default function DashboardPage() {
           <DataTable />
         </div>
       </div>
+      <CasinoDetailModal />
+      <CasinoOfferDetailModal />
     </div>
+    </ModalProvider>
   );
 }
 

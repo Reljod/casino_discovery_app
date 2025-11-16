@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
+import { useModal } from "@/components/modals/modal-context";
 
 const STATE_ABBREV_TO_NAME: Record<string, string> = {
   AL: "Alabama",
@@ -90,6 +91,7 @@ function getStateFullName(abbrev: string): string {
 
 export function TopOffersWidget() {
   const [selectedState, setSelectedState] = useState<string>("all");
+  const { openOfferModal } = useModal();
 
   // First, fetch all data to get available states
   const { data: allData } = useQuery<TopOffersResponse>({
@@ -160,7 +162,8 @@ export function TopOffersWidget() {
                 {data.items.map((offer, index) => (
                   <div
                     key={`${offer.casinoOfferId}-${offer.state}-${index}`}
-                    className="border-b pb-2 last:border-b-0 last:pb-0"
+                    onClick={() => openOfferModal(offer.casinoOfferId)}
+                    className="border-b pb-2 last:border-b-0 last:pb-0 cursor-pointer hover:bg-muted/50 transition-colors rounded px-2 py-1"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex-1">
