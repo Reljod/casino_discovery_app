@@ -122,7 +122,7 @@ export function TopOffersWidget() {
     <Card className="h-[280px] flex flex-col">
       <CardHeader className="pb-3 flex-shrink-0">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-base">Top Offers</CardTitle>
+          <CardTitle className="text-base">Top Promotional Offers</CardTitle>
           <Select
             id="state-filter"
             value={selectedState}

@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { DataTable } from "@/components/widgets/data-table";
 import { RecentActivitiesWidget } from "@/components/widgets/recent-activities";
 import { USMapWidget } from "@/components/widgets/us-map";
 import { BarChartWidget } from "@/components/widgets/bar-chart";
@@ -59,12 +58,6 @@ export default function DashboardPage() {
   if (isLoading) {
     return (
       <div className="min-h-screen bg-background p-8">
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-2">
-            Overview of your casino discovery analytics
-          </p>
-        </div>
         <div className="flex items-center justify-center min-h-[400px]">
           <p className="text-muted-foreground">Loading dashboard data...</p>
         </div>
@@ -75,12 +68,6 @@ export default function DashboardPage() {
   if (error) {
     return (
       <div className="min-h-screen bg-background p-8">
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-2">
-            Overview of your casino discovery analytics
-          </p>
-        </div>
         <div className="flex items-center justify-center min-h-[400px]">
           <p className="text-destructive">
             Error loading dashboard data. Please try again later.
@@ -102,13 +89,6 @@ export default function DashboardPage() {
   return (
     <ModalProvider>
       <div className="min-h-screen bg-background p-8">
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-2">
-            Overview of your casino discovery analytics
-          </p>
-        </div>
-
         <div className="space-y-6">
         {/* Top Row: Stats + Map (2/3) and Sidebar (1/3) */}
         <div className="flex flex-col lg:flex-row gap-6">
@@ -170,11 +150,6 @@ export default function DashboardPage() {
         {/* Bar Chart - Full Width */}
         <div>
           <BarChartWidget />
-        </div>
-
-        {/* Table - Full Width */}
-        <div>
-          <DataTable />
         </div>
       </div>
       <CasinoDetailModal />
